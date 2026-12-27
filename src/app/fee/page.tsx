@@ -33,7 +33,8 @@ type BoardData = {
 
 const STATUS_META: Record<string, { label: string; chip: string }> = {
   verifying: { label: "যাচাই চলছে", chip: "chip-amber" },
-  paid: { label: "পরিশোধ সম্পন্ন", chip: "chip-green" },
+  received: { label: "টাকা পেয়েছি", chip: "chip-blue" },
+  paid: { label: "ফি দেওয়া হয়েছে", chip: "chip-green" },
   cancelled_refund: { label: "বাতিল / রিফান্ড", chip: "chip-red" },
 };
 
@@ -544,12 +545,19 @@ export default function FeePage() {
             </div>
           </Field>
           {active && payNumber && (
-            <div className="small" style={{ marginTop: -6, marginBottom: 14 }}>
-              উপরের নম্বরে <b>Send Money</b> করে মোট <b>{total > 0 ? bnMoney(total) : "টাকা"}</b> পাঠাও, তারপর নিচে তথ্য দাও।{" "}
-              <button type="button" onClick={() => copyNumber(payNumber)}
-                style={{ background: "none", border: "none", color: "var(--teal)", fontWeight: 800, padding: 0 }}>
-                নম্বর কপি করো
-              </button>
+            <div style={{ marginTop: -6, marginBottom: 14, background: "var(--surface2)", border: "1.5px dashed var(--teal2)", borderRadius: 14, padding: 14 }}>
+              <div className="small muted">এই {form.payment_method === "bkash" ? "বিকাশ" : "নগদ"} নম্বরে Send Money করো</div>
+              <div className="spread" style={{ marginTop: 4 }}>
+                <b style={{ fontSize: 22, letterSpacing: 1 }}>{bnNum(payNumber)}</b>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => copyNumber(payNumber)}>
+                  নম্বর কপি করো
+                </button>
+              </div>
+              <div className="small" style={{ marginTop: 6 }}>
+                পাঠাতে হবে মোট <b>{total > 0 ? bnMoney(total) : "—"}</b>
+                {total > 0 ? ` (ফি ${bnMoney(feeAmountNum)} + সার্ভিস চার্জ ${bnMoney(charge)})` : ""}।
+                টাকা পাঠানোর পর নিচে তোমার নম্বর ও TrxID দাও — টাকা পেলে ও ফি দেওয়া হলে অ্যাপে নোটিফিকেশন পাবে।
+              </div>
             </div>
           )}
           <div className="grid2">
@@ -603,11 +611,12 @@ export default function FeePage() {
                   {/* Status timeline */}
                   <div className="row" style={{ marginTop: 14, gap: 0 }}>
                     {[
-                      { label: "অর্ডার পেয়েছি", done: true },
-                      { label: "যাচাই চলছে", done: true },
+                      { label: "অর্ডার পেয়েছি", done: true, date: o.created_at },
+                      { label: "টাকা পেয়েছি", done: o.status === "received" || o.status === "paid", date: o.payment_received_at },
                       {
-                        label: o.status === "cancelled_refund" ? "বাতিল / রিফান্ড" : "পরিশোধ সম্পন্ন",
-                        done: o.status !== "verifying",
+                        label: o.status === "cancelled_refund" ? "বাতিল / রিফান্ড" : "ফি দেওয়া হয়েছে",
+                        done: o.status === "paid" || o.status === "cancelled_refund",
+                        date: o.status === "cancelled_refund" ? o.refunded_at : o.fee_paid_at,
                       },
                     ].map((step, i, arr) => (
                       <div key={step.label} style={{ flex: 1, textAlign: "center", position: "relative" }}>
@@ -628,11 +637,17 @@ export default function FeePage() {
                         </div>
                         <div className="small" style={{ marginTop: 5, fontWeight: step.done ? 700 : 400, color: step.done ? "var(--text)" : "var(--muted)" }}>
                           {step.label}
+                          {step.done && step.date ? <div className="muted" style={{ fontSize: 11.5, fontWeight: 400 }}>{bnDate(step.date)}</div> : null}
                         </div>
                       </div>
                     ))}
                   </div>
-                  {o.admin_note && (
+                  {o.refund_reason && (
+                    <div className="small" style={{ marginTop: 12, background: "#fee2e2", color: "#991b1b", borderRadius: 12, padding: "10px 12px" }}>
+                      <b>বাতিল/রিফান্ডের কারণ:</b> {o.refund_reason}
+                    </div>
+                  )}
+                  {o.admin_note && o.admin_note !== o.refund_reason && (
                     <div className="small" style={{ marginTop: 12, background: "var(--surface2)", borderRadius: 12, padding: "10px 12px" }}>
                       <b>নোট:</b> {o.admin_note}
                     </div>

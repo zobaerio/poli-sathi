@@ -39,8 +39,10 @@ export type FeeOrder = {
   shift: string; group_name: string; fee_type: string; fee_amount: number;
   service_charge: number; total: number; payment_method: string; sender_number: string;
   trx_id: string; screenshot_path: string | null; note: string | null;
-  status: "verifying" | "paid" | "cancelled_refund"; receipt_path: string | null;
+  status: "verifying" | "received" | "paid" | "cancelled_refund"; receipt_path: string | null;
   admin_note: string | null; created_at: string; updated_at: string;
+  payment_received_at: string | null; fee_paid_at: string | null;
+  refunded_at: string | null; refund_reason: string | null;
 };
 export type FeeServiceConfig = {
   id: number; active: boolean; service_charge: number;

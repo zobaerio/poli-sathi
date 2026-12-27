@@ -59,7 +59,7 @@ export async function subscribePush(userId: string | null): Promise<SubscribeRes
     const json = sub.toJSON();
     const sb = supabaseBrowser();
     if (!sb || !json.endpoint || !json.keys) return { ok: false, reason: "save-failed" };
-    const row = { user_id: userId, endpoint: json.endpoint, keys: json.keys };
+    const row = { user_id: userId, endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth };
     const { error } = await sb.from("push_subscriptions").upsert(row, { onConflict: "endpoint" });
     if (error) {
       // Fallback if the unique constraint is on (user_id, endpoint) instead.

@@ -181,7 +181,8 @@ function Dashboard({ admin, go }: { admin: Admin; go: (t: string) => void }) {
   if (!d) return <Loading />;
   const cards = [
     admin.permissions.fee_orders && { label: "যাচাইয়ের অপেক্ষায় অর্ডার", value: d.orders_verifying ?? 0, icon: "clock", tab: "orders" },
-    admin.permissions.fee_orders && { label: "পরিশোধ সম্পন্ন অর্ডার", value: d.orders_paid ?? 0, icon: "check", tab: "orders" },
+    admin.permissions.fee_orders && { label: "টাকা পেয়েছি (ফি বাকি)", value: d.orders_received ?? 0, icon: "wallet", tab: "orders" },
+    admin.permissions.fee_orders && { label: "ফি দেওয়া হয়েছে", value: d.orders_paid ?? 0, icon: "check", tab: "orders" },
     admin.permissions.fee_orders && { label: "বাতিল / রিফান্ড", value: d.orders_cancelled ?? 0, icon: "x", tab: "orders" },
     admin.permissions.fee_directory && { label: "অনুমোদনের অপেক্ষায় ফি", value: d.directory_pending ?? 0, icon: "book", tab: "directory" },
     admin.permissions.fee_directory && { label: "যাচাই করা ফি এন্ট্রি", value: d.directory_verified ?? 0, icon: "shield", tab: "directory" },
@@ -222,13 +223,23 @@ function Dashboard({ admin, go }: { admin: Admin; go: (t: string) => void }) {
 // --------------------------------------------------------------- Orders
 const ORDER_STATUS: Record<string, { label: string; chip: string }> = {
   verifying: { label: "যাচাই চলছে", chip: "chip-amber" },
-  paid: { label: "পরিশোধ সম্পন্ন", chip: "chip-green" },
+  received: { label: "টাকা পেয়েছি", chip: "chip-blue" },
+  paid: { label: "ফি দেওয়া হয়েছে", chip: "chip-green" },
   cancelled_refund: { label: "বাতিল / রিফান্ড", chip: "chip-red" },
+};
+type OrderSummary = {
+  total_orders: number; verifying: number; received: number; paid: number;
+  cancelled_refund: number; amount_received?: number; service_income?: number;
 };
 
 function Orders() {
   const [orders, setOrders] = useState<FeeOrder[]>([]);
+  const [summary, setSummary] = useState<OrderSummary | null>(null);
   const [status, setStatus] = useState("");
+  const [method, setMethod] = useState("");
+  const [institute, setInstitute] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<{ order: FeeOrder; screenshot_url: string | null; receipt_url: string | null } | null>(null);
@@ -240,15 +251,20 @@ function Orders() {
     try {
       const params = new URLSearchParams();
       if (status) params.set("status", status);
+      if (method) params.set("method", method);
+      if (institute.trim()) params.set("institute", institute.trim());
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
       if (q.trim()) params.set("q", q.trim());
-      const j = await api<{ orders: FeeOrder[] }>(`orders?${params}`);
+      const j = await api<{ orders: FeeOrder[]; summary: OrderSummary }>(`orders?${params}`);
       setOrders(j.orders);
+      setSummary(j.summary);
     } catch (e) {
       toast(e instanceof Error ? e.message : "লোড করা গেল না");
     } finally {
       setLoading(false);
     }
-  }, [status, q]);
+  }, [status, method, institute, from, to, q]);
   useEffect(() => { const t = setTimeout(load, 350); return () => clearTimeout(t); }, [load]);
 
   const openDetail = async (id: string) => {
@@ -266,7 +282,8 @@ function Orders() {
     setBusy(true);
     try {
       const j = await api<{ order: FeeOrder }>(`orders/${detail.order.id}/status`, {
-        method: "POST", body: JSON.stringify({ status: s, admin_note: note }),
+        method: "POST",
+        body: JSON.stringify({ status: s, admin_note: note, refund_reason: s === "cancelled_refund" ? note : undefined }),
       });
       setDetail({ ...detail, order: j.order });
       toast("স্ট্যাটাস আপডেট হয়েছে, ছাত্রকে জানানো হয়েছে");
@@ -297,13 +314,44 @@ function Orders() {
     }
   };
 
+  const exportCsv = () => {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (method) params.set("method", method);
+    if (institute.trim()) params.set("institute", institute.trim());
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    if (q.trim()) params.set("q", q.trim());
+    window.open(`/api/admin/orders/export?${params}`, "_blank");
+  };
+
   return (
     <div>
+      {summary && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(100px,1fr))", gap: 8, marginBottom: 14 }}>
+          {[
+            { label: "মোট অর্ডার", value: bnNum(summary.total_orders) },
+            { label: "যাচাই চলছে", value: bnNum(summary.verifying) },
+            { label: "টাকা পেয়েছি", value: bnNum(summary.received) },
+            { label: "ফি দেওয়া হয়েছে", value: bnNum(summary.paid) },
+            ...(summary.amount_received !== undefined
+              ? [{ label: "মোট টাকা এসেছে", value: bnMoney(summary.amount_received) },
+                 { label: "সার্ভিস আয়", value: bnMoney(summary.service_income ?? 0) }]
+              : []),
+          ].map((c) => (
+            <div key={c.label} className="card" style={{ padding: "10px 12px", textAlign: "center" }}>
+              <div style={{ fontWeight: 800, fontSize: 17 }}>{c.value}</div>
+              <div className="small muted">{c.label}</div>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="scroll-x">
         {[
           { key: "", label: "সব অর্ডার" },
           { key: "verifying", label: "যাচাই চলছে" },
-          { key: "paid", label: "পরিশোধ সম্পন্ন" },
+          { key: "received", label: "টাকা পেয়েছি" },
+          { key: "paid", label: "ফি দেওয়া হয়েছে" },
           { key: "cancelled_refund", label: "বাতিল / রিফান্ড" },
         ].map((s) => (
           <button key={s.key} onClick={() => setStatus(s.key)}
@@ -312,7 +360,23 @@ function Orders() {
         ))}
       </div>
       <input placeholder="অর্ডার কোড / নাম / মোবাইল / TrxID / রোল দিয়ে খুঁজো…"
-        value={q} onChange={(e) => setQ(e.target.value)} style={{ margin: "10px 0 14px" }} />
+        value={q} onChange={(e) => setQ(e.target.value)} style={{ margin: "10px 0" }} />
+      <div className="grid2" style={{ marginBottom: 10 }}>
+        <select value={method} onChange={(e) => setMethod(e.target.value)}>
+          <option value="">সব মাধ্যম</option>
+          <option value="bkash">বিকাশ</option>
+          <option value="nagad">নগদ</option>
+        </select>
+        <input placeholder="প্রতিষ্ঠান দিয়ে ছাঁকো…" value={institute}
+          onChange={(e) => setInstitute(e.target.value)} />
+      </div>
+      <div className="grid2" style={{ marginBottom: 10 }}>
+        <Field label="তারিখ থেকে"><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+        <Field label="তারিখ পর্যন্ত"><input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+      </div>
+      <button className="btn btn-ghost btn-sm" style={{ marginBottom: 14 }} onClick={exportCsv}>
+        <Icon name="download" size={16} /> CSV ডাউনলোড (তালিকা)
+      </button>
       {loading ? <Loading /> : orders.length === 0 ? (
         <Empty icon="wallet" title="কোনো অর্ডার নেই" sub="ছাত্ররা অর্ডার করলে এখানে দেখা যাবে।" />
       ) : (
@@ -352,6 +416,9 @@ function Orders() {
               ["প্রেরকের নম্বর", bnNum(detail.order.sender_number)],
               ["TrxID", detail.order.trx_id],
               ["অর্ডারের তারিখ", bnDate(detail.order.created_at)],
+              ["টাকা পাওয়ার তারিখ", detail.order.payment_received_at ? bnDate(detail.order.payment_received_at) : "—"],
+              ["ফি দেওয়ার তারিখ", detail.order.fee_paid_at ? bnDate(detail.order.fee_paid_at) : "—"],
+              ...(detail.order.refund_reason ? [["রিফান্ডের কারণ", detail.order.refund_reason] as [string, string]] : []),
               ["ছাত্রের নোট", detail.order.note || "—"],
             ] as [string, string][]).map(([k, v]) => (
               <div key={k} className="spread" style={{ gap: 16, alignItems: "flex-start" }}>
@@ -384,12 +451,25 @@ function Orders() {
             </Field>
           </div>
           <div className="grid2">
-            <button className="btn" disabled={busy} onClick={() => setOrderStatus("paid")}>
-              <Icon name="check" size={18} /> পরিশোধ সম্পন্ন
+            <button className="btn btn-ghost" disabled={busy || detail.order.status !== "verifying"}
+              onClick={() => setOrderStatus("received")}>
+              <Icon name="wallet" size={18} /> টাকা পেয়েছি
             </button>
-            <button className="btn btn-danger" disabled={busy} onClick={() => setOrderStatus("cancelled_refund")}>
-              বাতিল / রিফান্ড
+            <button className="btn" disabled={busy || detail.order.status === "paid"}
+              onClick={() => setOrderStatus("paid")}>
+              <Icon name="check" size={18} /> ফি দেওয়া হয়েছে
             </button>
+          </div>
+          <button className="btn btn-danger" style={{ width: "100%", marginTop: 10 }}
+            disabled={busy || detail.order.status === "cancelled_refund"}
+            onClick={() => {
+              if (!note.trim()) { toast("আগে উপরে বাতিল/রিফান্ডের কারণ লেখো"); return; }
+              setOrderStatus("cancelled_refund");
+            }}>
+            বাতিল / রিফান্ড (কারণসহ ছাত্রকে জানানো হবে)
+          </button>
+          <div className="small muted" style={{ marginTop: 8 }}>
+            প্রতিটি অবস্থা বদলালেই ছাত্রের কাছে অ্যাপে নোটিফিকেশন যাবে।
           </div>
           <button className="btn btn-ghost" style={{ width: "100%", marginTop: 10 }} disabled={busy}
             onClick={() => setOrderStatus("verifying")}>

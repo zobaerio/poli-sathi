@@ -23,7 +23,7 @@ export const dynamic = "force-dynamic";
 type PushBody = {
   title?: string; body?: string; url?: string; tag?: string; user_ids?: string[];
 };
-type SubRow = { id?: string; user_id: string; endpoint: string; keys: { p256dh: string; auth: string } };
+type SubRow = { id?: string; user_id: string; endpoint: string; p256dh: string; auth: string };
 
 async function isAuthorised(req: Request): Promise<boolean> {
   const secret = process.env.CRON_SECRET;
@@ -67,7 +67,7 @@ export async function POST(req: Request) {
   const url = typeof payload.url === "string" && payload.url.startsWith("/") ? payload.url : "/notifications";
   const tag = typeof payload.tag === "string" ? payload.tag.slice(0, 64) : undefined;
 
-  let query = admin.from("push_subscriptions").select("user_id, endpoint, keys");
+  let query = admin.from("push_subscriptions").select("user_id, endpoint, p256dh, auth");
   if (Array.isArray(payload.user_ids) && payload.user_ids.length > 0) {
     query = query.in("user_id", payload.user_ids.slice(0, 1000));
   }
@@ -86,7 +86,7 @@ export async function POST(req: Request) {
     const batch = subs.slice(i, i + 50);
     const results = await Promise.allSettled(
       batch.map((s) => webpush.sendNotification(
-        { endpoint: s.endpoint, keys: s.keys }, message, { TTL: 60 * 60 * 24 },
+        { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, message, { TTL: 60 * 60 * 24 },
       )),
     );
     results.forEach((r, idx) => {

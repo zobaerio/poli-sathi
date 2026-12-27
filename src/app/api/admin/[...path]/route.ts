@@ -12,7 +12,8 @@ import {
   revokeSession, sessionCookie, sha256Hex, toPublicAdmin, verifyPassword,
   type AdminAccount, type AdminPermission,
 } from "@/lib/admin/auth";
-import { FEE_TYPES } from "@/lib/types";
+import { FEE_TYPES, feeTypeLabel } from "@/lib/types";
+import { sendPushToUser } from "@/lib/push-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -64,6 +65,26 @@ async function notify(
   await db.from("notifications").insert({
     user_id: userId, kind: "fee_order", title, body: text, link: "/fee",
   });
+  await sendPushToUser(db, userId, title, text, "/fee");
+}
+
+const ORDER_STATUSES = ["verifying", "received", "paid", "cancelled_refund"];
+
+/** Bangla student message per status transition. */
+function statusMessage(order: Record<string, unknown>, status: string, reason?: string) {
+  const fee = feeTypeLabel(String(order.fee_type));
+  const total = Number(order.total ?? 0);
+  const code = String(order.order_code);
+  if (status === "received")
+    return { title: "টাকা পেয়েছি ✅",
+      text: `আপনার ${fee} বাবদ ৳${total} টাকা আমরা পেয়েছি (অর্ডার ${code})। ফি পরিশোধ হলেই আবার জানানো হবে।` };
+  if (status === "paid")
+    return { title: "ফি দেওয়া হয়ে গেছে ✅",
+      text: `আপনার ${fee} দেওয়া হয়ে গেছে (অর্ডার ${code}, মোট ৳${total})। রসিদ অ্যাপের "আমার অর্ডার" অংশে পাবেন।` };
+  if (status === "cancelled_refund")
+    return { title: "অর্ডার বাতিল / রিফান্ড",
+      text: `আপনার অর্ডার ${code} (${fee}, ৳${total}) বাতিল করা হয়েছে।${reason ? ` কারণ: ${reason}` : ""} টাকা ফেরতের বিষয়ে অ্যাপে নোট দেখুন বা যোগাযোগ করুন।` };
+  return null;
 }
 
 // ---------------------------------------------------------------- handlers
@@ -169,6 +190,8 @@ async function dashboard(db: SupabaseClient, admin: AdminAccount) {
   };
   if (perms.fee_orders) {
     out.orders_verifying = await count("fee_orders", (q) => q.eq("status", "verifying"));
+    out.orders_received = await count("fee_orders", (q) => q.eq("status", "received"));
+    out.orders_total = await count("fee_orders");
     out.orders_paid = await count("fee_orders", (q) => q.eq("status", "paid"));
     out.orders_cancelled = await count("fee_orders", (q) => q.eq("status", "cancelled_refund"));
   }
@@ -195,12 +218,17 @@ async function incomeSummary(db: SupabaseClient) {
   const monthStart = new Date();
   monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
   const thisMonth = rows.filter((r) => new Date(r.created_at) >= monthStart);
+  const { data: receivedRows } = await db
+    .from("fee_orders").select("total").in("status", ["received", "paid"]).limit(5000);
+  const received = (receivedRows ?? []) as { total: number }[];
   return {
     paid_count: rows.length,
     service_income: rows.reduce((s, r) => s + (r.service_charge || 0), 0),
     total_collected: rows.reduce((s, r) => s + (r.total || 0), 0),
     month_paid_count: thisMonth.length,
     month_service_income: thisMonth.reduce((s, r) => s + (r.service_charge || 0), 0),
+    received_count: received.length,
+    received_total: received.reduce((s, r) => s + (r.total || 0), 0),
   };
 }
 
@@ -286,17 +314,66 @@ async function dispatch(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
   }
 
   // ---- Fee orders ----
-  if (route === "orders" && method === "GET") {
+  const orderFilters = (query: any) => {
     const status = url.searchParams.get("status") ?? "";
+    const methodF = url.searchParams.get("method") ?? "";
+    const institute = (url.searchParams.get("institute") ?? "").replace(/[,()%]/g, "").trim();
+    const from = url.searchParams.get("from") ?? "";
+    const to = url.searchParams.get("to") ?? "";
     const q = (url.searchParams.get("q") ?? "").replace(/[,()%]/g, "").trim();
-    let query = db.from("fee_orders").select("*").order("created_at", { ascending: false }).limit(200);
-    if (["verifying", "paid", "cancelled_refund"].includes(status)) query = query.eq("status", status);
+    if (ORDER_STATUSES.includes(status)) query = query.eq("status", status);
+    if (["bkash", "nagad"].includes(methodF)) query = query.eq("payment_method", methodF);
+    if (institute) query = query.ilike("institute_name", `%${institute}%`);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(from)) query = query.gte("created_at", `${from}T00:00:00+06:00`);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(to)) query = query.lte("created_at", `${to}T23:59:59+06:00`);
     if (q) query = query.or(
-      `order_code.ilike.%${q}%,student_name.ilike.%${q}%,phone.ilike.%${q}%,trx_id.ilike.%${q}%,roll.ilike.%${q}%`,
+      `order_code.ilike.%${q}%,student_name.ilike.%${q}%,phone.ilike.%${q}%,trx_id.ilike.%${q}%,roll.ilike.%${q}%,sender_number.ilike.%${q}%`,
     );
-    const { data, error } = await query;
+    return query;
+  };
+  if (route === "orders/export" && method === "GET") {
+    const { data, error } = await orderFilters(
+      db.from("fee_orders").select("*").order("created_at", { ascending: false }).limit(5000));
+    if (error) return jsonError("এক্সপোর্ট করা গেল না।", 500);
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const head = ["order_code","date","student_name","roll","phone","institute","department","semester","fee_type","fee_amount","service_charge","total","method","sender_number","trx_id","status"];
+    const lines = [head.join(",")];
+    for (const o of (data ?? []) as Record<string, unknown>[]) {
+      lines.push([o.order_code, o.created_at, o.student_name, o.roll, o.phone, o.institute_name,
+        o.department, o.semester, feeTypeLabel(String(o.fee_type)), o.fee_amount, o.service_charge,
+        o.total, o.payment_method, o.sender_number, o.trx_id, o.status].map(esc).join(","));
+    }
+    await log("orders_export", { rows: (data ?? []).length });
+    return new NextResponse("\ufeff" + lines.join("\n"), {
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="poli-sathi-fee-orders.csv"`,
+      },
+    });
+  }
+  if (route === "orders" && method === "GET") {
+    const { data, error } = await orderFilters(
+      db.from("fee_orders").select("*").order("created_at", { ascending: false }).limit(500));
     if (error) return jsonError("অর্ডার লোড করা গেল না।", 500);
-    return NextResponse.json({ orders: data ?? [] });
+    const orders = (data ?? []) as Record<string, unknown>[];
+    // Summary over ALL orders (not just filtered page). Money totals: main only.
+    const { data: all } = await db.from("fee_orders")
+      .select("status,total,service_charge").limit(5000);
+    const rows = (all ?? []) as { status: string; total: number; service_charge: number }[];
+    const summary: Record<string, unknown> = {
+      total_orders: rows.length,
+      verifying: rows.filter((r) => r.status === "verifying").length,
+      received: rows.filter((r) => r.status === "received").length,
+      paid: rows.filter((r) => r.status === "paid").length,
+      cancelled_refund: rows.filter((r) => r.status === "cancelled_refund").length,
+    };
+    if (admin.role === "main") {
+      const got = rows.filter((r) => r.status === "received" || r.status === "paid");
+      summary.amount_received = got.reduce((s, r) => s + (r.total || 0), 0);
+      summary.service_income = rows.filter((r) => r.status === "paid")
+        .reduce((s, r) => s + (r.service_charge || 0), 0);
+    }
+    return NextResponse.json({ orders, summary });
   }
   if (seg[0] === "orders" && seg[1] && isUuid(seg[1])) {
     const id = seg[1];
@@ -312,21 +389,27 @@ async function dispatch(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
     if (seg[2] === "status" && method === "POST") {
       const b = await body(req);
       const status = str(b.status, 30);
-      if (!["verifying", "paid", "cancelled_refund"].includes(status))
-        return jsonError("স্ট্যাটাস ঠিক নয়।");
+      if (!ORDER_STATUSES.includes(status)) return jsonError("স্ট্যাটাস ঠিক নয়।");
       const adminNote = str(b.admin_note, 500) || null;
+      const reason = str(b.refund_reason, 500) || adminNote || undefined;
+      if (status === "cancelled_refund" && order.status !== "cancelled_refund" && !reason)
+        return jsonError("বাতিল/রিফান্ডের কারণ লেখো — ছাত্রকে জানানো হবে।");
+      const now = new Date().toISOString();
+      const patch: Record<string, unknown> = { status, admin_note: adminNote, updated_at: now };
+      if (status === "received" && !order.payment_received_at) patch.payment_received_at = now;
+      if (status === "paid") {
+        if (!order.payment_received_at) patch.payment_received_at = now;
+        patch.fee_paid_at = now;
+      }
+      if (status === "cancelled_refund") { patch.refunded_at = now; patch.refund_reason = reason ?? null; }
       const { data, error } = await db
-        .from("fee_orders")
-        .update({ status, admin_note: adminNote, updated_at: new Date().toISOString() })
-        .eq("id", id).select("*").single();
+        .from("fee_orders").update(patch).eq("id", id).select("*").single();
       if (error) return jsonError("স্ট্যাটাস বদলানো গেল না।", 500);
       await log("order_status", { order_code: order.order_code, from: order.status, to: status });
-      if (status === "paid" && order.status !== "paid")
-        await notify(db, order.user_id as string, "ফি পরিশোধ সম্পন্ন ✅",
-          `তোমার অর্ডার ${order.order_code} — ফি পরিশোধ হয়ে গেছে। রসিদ অ্যাপে পেয়ে যাবে।`);
-      if (status === "cancelled_refund" && order.status !== "cancelled_refund")
-        await notify(db, order.user_id as string, "অর্ডার বাতিল / রিফান্ড",
-          `তোমার অর্ডার ${order.order_code} বাতিল করা হয়েছে। টাকা ফেরতের বিষয়ে নোট দেখো বা যোগাযোগ করো।`);
+      if (status !== order.status) {
+        const msg = statusMessage(order, status, reason);
+        if (msg) await notify(db, order.user_id as string, msg.title, msg.text);
+      }
       return NextResponse.json({ order: data });
     }
     if (seg[2] === "receipt" && method === "POST") {
@@ -341,14 +424,16 @@ async function dispatch(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
       const up = await db.storage.from(BUCKET)
         .upload(path, await file.arrayBuffer(), { contentType: file.type || "application/octet-stream" });
       if (up.error) return jsonError("রসিদ আপলোড করা গেল না। আবার চেষ্টা করো।", 500);
+      const now = new Date().toISOString();
       const { data, error } = await db
         .from("fee_orders")
-        .update({ receipt_path: path, status: "paid", updated_at: new Date().toISOString() })
+        .update({ receipt_path: path, status: "paid", fee_paid_at: now,
+          payment_received_at: order.payment_received_at ?? now, updated_at: now })
         .eq("id", id).select("*").single();
       if (error) return jsonError("রসিদ সেভ করা গেল না।", 500);
       await log("order_receipt_upload", { order_code: order.order_code });
-      await notify(db, order.user_id as string, "ফি পরিশোধ সম্পন্ন ✅",
-        `তোমার অর্ডার ${order.order_code} — ফি পরিশোধ হয়ে গেছে, রসিদ অ্যাপ থেকে ডাউনলোড করতে পারবে।`);
+      const msg = statusMessage(order, "paid");
+      if (msg) await notify(db, order.user_id as string, msg.title, msg.text);
       return NextResponse.json({ order: data, receipt_url: await signedUrl(db, path) });
     }
   }

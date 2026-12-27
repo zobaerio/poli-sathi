@@ -40,9 +40,11 @@ label{font-size:14px;font-weight:600;color:var(--muted);display:block;margin:0 0
   background:var(--surface2);border:1px solid var(--border);color:var(--muted);white-space:nowrap}
 .chip-on{background:linear-gradient(135deg,var(--teal2),var(--indigo));color:#fff;border-color:transparent}
 .chip-amber{background:#fef3c7;color:#92400e;border-color:#fde68a}
+.chip-blue{background:#dbeafe;color:#1e40af;border-color:#bfdbfe}
 .chip-red{background:#fee2e2;color:#991b1b;border-color:#fecaca}
 .chip-green{background:#d1fae5;color:#065f46;border-color:#a7f3d0}
 html[data-theme="dark"] .chip-amber{background:#3a2c07;color:#fcd34d;border-color:#57430a}
+html[data-theme="dark"] .chip-blue{background:#172554;color:#93c5fd;border-color:#1e3a8a}
 html[data-theme="dark"] .chip-red{background:#3b0d0d;color:#fca5a5;border-color:#5b1717}
 html[data-theme="dark"] .chip-green{background:#06382a;color:#6ee7b7;border-color:#0b5540}
 .h-title{font-size:22px;font-weight:800;margin:0}
