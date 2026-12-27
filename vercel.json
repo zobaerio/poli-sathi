@@ -1,1 +1,1 @@
-{"crons":[{"path":"/api/cron/official-notices","schedule":"7 * * * *"},{"path":"/api/cron/institute-notices","schedule":"23 * * * *"}]}
+{"framework":"nextjs","crons":[{"path":"/api/cron/official-notices","schedule":"7 1 * * *"},{"path":"/api/cron/institute-notices","schedule":"23 2 * * *"}]}
