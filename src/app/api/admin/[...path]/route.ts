@@ -327,7 +327,7 @@ async function dispatch(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
     if (/^\d{4}-\d{2}-\d{2}$/.test(from)) query = query.gte("created_at", `${from}T00:00:00+06:00`);
     if (/^\d{4}-\d{2}-\d{2}$/.test(to)) query = query.lte("created_at", `${to}T23:59:59+06:00`);
     if (q) query = query.or(
-      `order_code.ilike.%${q}%,student_name.ilike.%${q}%,phone.ilike.%${q}%,trx_id.ilike.%${q}%,roll.ilike.%${q}%,sender_number.ilike.%${q}%`,
+      `order_code.ilike.%${q}%,student_name.ilike.%${q}%,phone.ilike.%${q}%,contact_number.ilike.%${q}%,trx_id.ilike.%${q}%,roll.ilike.%${q}%,sender_number.ilike.%${q}%`,
     );
     return query;
   };
@@ -336,12 +336,12 @@ async function dispatch(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
       db.from("fee_orders").select("*").order("created_at", { ascending: false }).limit(5000));
     if (error) return jsonError("এক্সপোর্ট করা গেল না।", 500);
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const head = ["order_code","date","student_name","roll","phone","institute","department","semester","fee_type","fee_amount","service_charge","total","method","sender_number","trx_id","status"];
+    const head = ["order_code","date","student_name","roll","semester","institute","department","fee_type","fee_amount","service_charge","total","method","sender_number","contact_number","trx_id","status"];
     const lines = [head.join(",")];
     for (const o of (data ?? []) as Record<string, unknown>[]) {
-      lines.push([o.order_code, o.created_at, o.student_name, o.roll, o.phone, o.institute_name,
-        o.department, o.semester, feeTypeLabel(String(o.fee_type)), o.fee_amount, o.service_charge,
-        o.total, o.payment_method, o.sender_number, o.trx_id, o.status].map(esc).join(","));
+      lines.push([o.order_code, o.created_at, o.student_name, o.roll, o.semester, o.institute_name,
+        o.department, feeTypeLabel(String(o.fee_type)), o.fee_amount, o.service_charge,
+        o.total, o.payment_method, o.sender_number, o.contact_number ?? o.phone, o.trx_id, o.status].map(esc).join(","));
     }
     await log("orders_export", { rows: (data ?? []).length });
     return new NextResponse("\ufeff" + lines.join("\n"), {

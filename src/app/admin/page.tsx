@@ -389,10 +389,13 @@ function Orders() {
                 <span className={`chip ${ORDER_STATUS[o.status]?.chip ?? ""}`}>{ORDER_STATUS[o.status]?.label ?? o.status}</span>
               </div>
               <div className="small" style={{ marginTop: 5 }}>
-                {o.student_name} · রোল {bnNum(o.roll)} · {o.institute_name}
+                {o.student_name} · রোল {bnNum(o.roll)} · {SEMESTERS[o.semester - 1] ?? bnNum(o.semester)} সেমিস্টার · {o.institute_name}
               </div>
               <div className="small muted">
                 {feeTypeLabel(o.fee_type)} · মোট {bnMoney(o.total)} · {o.payment_method === "bkash" ? "বিকাশ" : "নগদ"} · TrxID {o.trx_id} · {bnDate(o.created_at)}
+              </div>
+              <div className="small muted">
+                পাঠিয়েছে {bnNum(o.sender_number)} · মেসেজের নম্বর {bnNum(o.contact_number || o.phone)}
               </div>
             </button>
           ))}
@@ -405,7 +408,6 @@ function Orders() {
             {([
               ["ছাত্রের নাম", detail.order.student_name],
               ["রোল", bnNum(detail.order.roll)],
-              ["মোবাইল", bnNum(detail.order.phone)],
               ["প্রতিষ্ঠান", detail.order.institute_name],
               ["ডিপার্টমেন্ট", detail.order.department],
               ["সেমিস্টার", `${SEMESTERS[detail.order.semester - 1] ?? bnNum(detail.order.semester)} সেমিস্টার`],
@@ -413,7 +415,8 @@ function Orders() {
               ["ফির ধরন", feeTypeLabel(detail.order.fee_type)],
               ["ফি + চার্জ = মোট", `${bnMoney(detail.order.fee_amount)} + ${bnMoney(detail.order.service_charge)} = ${bnMoney(detail.order.total)}`],
               ["পেমেন্ট মাধ্যম", detail.order.payment_method === "bkash" ? "বিকাশ" : "নগদ"],
-              ["প্রেরকের নম্বর", bnNum(detail.order.sender_number)],
+              ["যে নম্বর থেকে টাকা পাঠিয়েছে", bnNum(detail.order.sender_number)],
+              ["মেসেজ/নোটিফিকেশনের নম্বর", bnNum(detail.order.contact_number || detail.order.phone)],
               ["TrxID", detail.order.trx_id],
               ["অর্ডারের তারিখ", bnDate(detail.order.created_at)],
               ["টাকা পাওয়ার তারিখ", detail.order.payment_received_at ? bnDate(detail.order.payment_received_at) : "—"],
@@ -426,6 +429,15 @@ function Orders() {
                 <b style={{ textAlign: "right", wordBreak: "break-word" }}>{v}</b>
               </div>
             ))}
+          </div>
+          <div className="grid2" style={{ marginTop: 14 }}>
+            <a className="btn btn-ghost btn-sm" href={`tel:${detail.order.contact_number || detail.order.phone}`}>
+              ছাত্রকে কল করো
+            </a>
+            <a className="btn btn-ghost btn-sm" target="_blank" rel="noreferrer"
+              href={`https://wa.me/88${(detail.order.contact_number || detail.order.phone).replace(/\D/g, "")}`}>
+              WhatsApp-এ মেসেজ
+            </a>
           </div>
 
           {detail.screenshot_url ? (

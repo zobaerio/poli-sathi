@@ -64,6 +64,7 @@ export default function FeePage() {
     fee_amount: "", payment_method: "bkash", sender_number: "", trx_id: "", note: "",
   });
   const [directoryEntryId, setDirectoryEntryId] = useState("");
+  const [sameNumber, setSameNumber] = useState(true);
   const [screenshot, setScreenshot] = useState<File | null>(null);
   const [orderBusy, setOrderBusy] = useState(false);
   const [orderError, setOrderError] = useState("");
@@ -90,7 +91,8 @@ export default function FeePage() {
       student_name: f.student_name || profile.display_name || "",
       roll: f.roll || profile.roll || "",
       phone: f.phone || profile.phone || "",
-      institute: f.institute || INST_OPTS.find((i) => i.name === profile.institute_name)?.id || "",
+      institute: f.institute || INST_OPTS.find((i) => i.name === profile.institute_name)?.id
+        || (profile.institute_name ? "__private" : ""),
       instituteCustom: INST_OPTS.some((i) => i.name === profile.institute_name) ? f.instituteCustom : profile.institute_name || "",
       department: f.department || (DEPT_OPTS.includes(profile.department) ? profile.department : ""),
       departmentCustom: DEPT_OPTS.includes(profile.department) ? f.departmentCustom : profile.department || "",
@@ -203,21 +205,22 @@ export default function FeePage() {
     if (!userId) return setOrderError("আগে লগইন করো, তারপর অর্ডার করো।");
     if (!form.student_name.trim()) return setOrderError("তোমার নাম দাও।");
     if (!form.roll.trim()) return setOrderError("রোল নম্বর দাও।");
-    if (!/^01[3-9]\d{8}$/.test(form.phone.replace(/[\s-]/g, ""))) return setOrderError("মোবাইল নম্বর ঠিক নয় (১১ সংখ্যার নম্বর দাও)।");
+    if (!form.semester) return setOrderError("সেমিস্টার বেছে নাও।");
     if (!name) return setOrderError("প্রতিষ্ঠান বেছে নাও।");
     if (!dept) return setOrderError("ডিপার্টমেন্ট দাও।");
-    if (!form.semester) return setOrderError("সেমিস্টার বেছে নাও।");
     if (feeAmountNum <= 0) return setOrderError("ফির পরিমাণ দাও।");
     if (!payNumber) return setOrderError("এই মাধ্যমে পেমেন্ট এখন পাওয়া যাচ্ছে না। অন্য মাধ্যম বেছে নাও।");
-    if (!/^01[3-9]\d{8}$/.test(form.sender_number.replace(/[\s-]/g, ""))) return setOrderError("যে নম্বর থেকে টাকা পাঠিয়েছ সেটি ঠিক নয়।");
+    if (!/^01[3-9]\d{8}$/.test(form.sender_number.replace(/[\s-]/g, ""))) return setOrderError("যে নম্বর থেকে টাকা পাঠিয়েছো সেটি ঠিক নয় (১১ সংখ্যার নম্বর দাও)।");
+    const contactNumber = sameNumber ? form.sender_number : form.phone;
+    if (!/^01[3-9]\d{8}$/.test(contactNumber.replace(/[\s-]/g, ""))) return setOrderError("যে নম্বরে মেসেজ/নোটিফিকেশন পেতে চাও সেটি ঠিক নয় (১১ সংখ্যার নম্বর দাও)।");
     if (!/^[A-Za-z0-9]{6,30}$/.test(form.trx_id.trim())) return setOrderError("TrxID ঠিকমতো দাও (পেমেন্টের মেসেজে থাকে)।");
-    if (!screenshot) return setOrderError("পেমেন্টের স্ক্রিনশট দাও।");
 
     const fd = new FormData();
     fd.set("student_name", form.student_name.trim());
     fd.set("roll", form.roll.trim());
     fd.set("registration", form.registration.trim());
-    fd.set("phone", form.phone.trim());
+    fd.set("phone", contactNumber.trim());
+    fd.set("contact_number", contactNumber.trim());
     fd.set("institute_name", name);
     fd.set("department", dept);
     fd.set("semester", form.semester);
@@ -230,7 +233,7 @@ export default function FeePage() {
     fd.set("sender_number", form.sender_number.trim());
     fd.set("trx_id", form.trx_id.trim());
     fd.set("note", form.note.trim());
-    fd.set("screenshot", screenshot);
+    if (screenshot) fd.set("screenshot", screenshot);
 
     setOrderBusy(true);
     try {
@@ -422,34 +425,46 @@ export default function FeePage() {
           </div>
         )}
         <fieldset disabled={!active || orderBusy} style={{ border: "none", margin: 0, padding: 0, minWidth: 0 }}>
-          <Field label="তোমার নাম *">
-            <input value={form.student_name} onChange={(e) => setForm({ ...form, student_name: e.target.value })} placeholder="যেমন: মোঃ রাকিব হাসান" />
-          </Field>
-          <div className="grid2">
-            <Field label="রোল নম্বর *">
-              <input value={form.roll} onChange={(e) => setForm({ ...form, roll: e.target.value })} inputMode="numeric" placeholder="রোল" />
+          {/* Owner-specified core fields first: name, roll, semester, institute */}
+          <div style={{ background: "var(--surface2)", border: "1.5px solid var(--teal2)", borderRadius: 14, padding: 14, marginBottom: 14 }}>
+            <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 2 }}>১. তোমার তথ্য</div>
+            <div className="small muted" style={{ marginBottom: 12 }}>
+              টাকা পাঠানোর আগে এই চারটি তথ্য অবশ্যই দাও — এগুলো দেখেই তোমার ফি জমা দেওয়া হবে।
+            </div>
+            <Field label="তোমার নাম *">
+              <input required autoComplete="name" value={form.student_name} onChange={(e) => setForm({ ...form, student_name: e.target.value })} placeholder="যেমন: মোঃ রাকিব হাসান" />
             </Field>
-            <Field label="রেজিস্ট্রেশন নম্বর (থাকলে)">
-              <input value={form.registration} onChange={(e) => setForm({ ...form, registration: e.target.value })} placeholder="রেজিস্ট্রেশন" />
+            <div className="grid2">
+              <Field label="রোল নম্বর *">
+                <input required value={form.roll} onChange={(e) => setForm({ ...form, roll: e.target.value })} inputMode="numeric" placeholder="তোমার রোল নম্বর" />
+              </Field>
+              <Field label="সেমিস্টার *">
+                <select required value={form.semester} onChange={(e) => setForm({ ...form, semester: e.target.value })} aria-label="সেমিস্টার">
+                  <option value="">সেমিস্টার বেছে নাও</option>
+                  {SEMESTERS.map((s, i) => <option key={s} value={i + 1}>{s} সেমিস্টার</option>)}
+                </select>
+              </Field>
+            </div>
+            <Field label="প্রতিষ্ঠান *">
+              <select required value={form.institute} onChange={(e) => setForm({ ...form, institute: e.target.value })} aria-label="প্রতিষ্ঠান">
+                <option value="">প্রতিষ্ঠান বেছে নাও</option>
+                {INST_OPTS.map((i) => (
+                  <option key={i.id} value={i.id}>{i.name}{i.district ? ` (${i.district})` : ""}</option>
+                ))}
+                <option value="__private">অন্য / বেসরকারি প্রতিষ্ঠান (নাম লেখো)</option>
+              </select>
             </Field>
+            {form.institute === "__private" && (
+              <Field label="প্রতিষ্ঠানের নাম *">
+                <input required value={form.instituteCustom} onChange={(e) => setForm({ ...form, instituteCustom: e.target.value })} placeholder="প্রতিষ্ঠানের পুরো নাম" />
+              </Field>
+            )}
           </div>
-          <Field label="মোবাইল নম্বর *">
-            <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} inputMode="tel" placeholder="01XXXXXXXXX" />
+
+          <div style={{ fontWeight: 800, fontSize: 16, marginBottom: 10 }}>২. ফি ও পেমেন্টের তথ্য</div>
+          <Field label="রেজিস্ট্রেশন নম্বর (থাকলে)">
+            <input value={form.registration} onChange={(e) => setForm({ ...form, registration: e.target.value })} placeholder="রেজিস্ট্রেশন" />
           </Field>
-          <Field label="প্রতিষ্ঠান *">
-            <select value={form.institute} onChange={(e) => setForm({ ...form, institute: e.target.value })}>
-              <option value="">প্রতিষ্ঠান বেছে নাও</option>
-              {INST_OPTS.map((i) => (
-                <option key={i.id} value={i.id}>{i.name}{i.district ? ` (${i.district})` : ""}</option>
-              ))}
-              <option value="__private">অন্য / বেসরকারি প্রতিষ্ঠান (নাম লেখো)</option>
-            </select>
-          </Field>
-          {form.institute === "__private" && (
-            <Field label="প্রতিষ্ঠানের নাম *">
-              <input value={form.instituteCustom} onChange={(e) => setForm({ ...form, instituteCustom: e.target.value })} placeholder="প্রতিষ্ঠানের পুরো নাম" />
-            </Field>
-          )}
           <Field label="ডিপার্টমেন্ট *">
             <select value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })}>
               <option value="">ডিপার্টমেন্ট বেছে নাও</option>
@@ -463,12 +478,6 @@ export default function FeePage() {
             </Field>
           )}
           <div className="grid2">
-            <Field label="সেমিস্টার *">
-              <select value={form.semester} onChange={(e) => setForm({ ...form, semester: e.target.value })}>
-                <option value="">বেছে নাও</option>
-                {SEMESTERS.map((s, i) => <option key={s} value={i + 1}>{s} সেমিস্টার</option>)}
-              </select>
-            </Field>
             <Field label="শিফট">
               <select value={form.shift} onChange={(e) => setForm({ ...form, shift: e.target.value })}>
                 <option value="">—</option>
@@ -476,8 +485,6 @@ export default function FeePage() {
                 <option value="২য় শিফট">২য় শিফট</option>
               </select>
             </Field>
-          </div>
-          <div className="grid2">
             <Field label="গ্রুপ">
               <select value={form.group_name} onChange={(e) => setForm({ ...form, group_name: e.target.value })}>
                 <option value="">—</option>
@@ -486,12 +493,12 @@ export default function FeePage() {
                 <option value="C">C গ্রুপ</option>
               </select>
             </Field>
-            <Field label="ফির ধরন *">
-              <select value={form.fee_type} onChange={(e) => setForm({ ...form, fee_type: e.target.value })}>
-                {FEE_TYPES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
-              </select>
-            </Field>
           </div>
+          <Field label="ফির ধরন *">
+            <select value={form.fee_type} onChange={(e) => setForm({ ...form, fee_type: e.target.value })}>
+              {FEE_TYPES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}
+            </select>
+          </Field>
           <Field label="ফির পরিমাণ (টাকা) *">
             <input value={form.fee_amount} inputMode="numeric" readOnly={Boolean(matchedEntry)}
               onChange={(e) => setForm({ ...form, fee_amount: e.target.value.replace(/[^0-9]/g, "") })}
@@ -560,15 +567,27 @@ export default function FeePage() {
               </div>
             </div>
           )}
-          <div className="grid2">
-            <Field label="যে নম্বর থেকে পাঠিয়েছ *">
-              <input value={form.sender_number} onChange={(e) => setForm({ ...form, sender_number: e.target.value })} inputMode="tel" placeholder="01XXXXXXXXX" />
+          <Field label="যে নম্বর থেকে টাকা পাঠিয়েছো *">
+            <input required value={form.sender_number} onChange={(e) => setForm({ ...form, sender_number: e.target.value })} inputMode="tel" autoComplete="tel" placeholder="বিকাশ/নগদ নম্বর: 01XXXXXXXXX" />
+          </Field>
+          <label className="small" style={{ display: "flex", alignItems: "center", gap: 8, margin: "-4px 0 12px", cursor: "pointer" }}>
+            <input type="checkbox" checked={sameNumber} onChange={(e) => setSameNumber(e.target.checked)} style={{ width: 18, height: 18 }} />
+            মেসেজ পাওয়ার নম্বরও একই নম্বর
+          </label>
+          {!sameNumber && (
+            <Field label="যে নম্বরে মেসেজ/নোটিফিকেশন পেতে চাও *">
+              <input required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} inputMode="tel" autoComplete="tel" placeholder="তোমার মোবাইল নম্বর: 01XXXXXXXXX" />
             </Field>
-            <Field label="TrxID *">
-              <input value={form.trx_id} onChange={(e) => setForm({ ...form, trx_id: e.target.value.toUpperCase() })} placeholder="যেমন: 9HX7K2LMNP" />
-            </Field>
-          </div>
-          <Field label="পেমেন্টের স্ক্রিনশট *">
+          )}
+          {sameNumber && (
+            <div className="small muted" style={{ marginTop: -6, marginBottom: 12 }}>
+              ফি দেওয়া হলে এই নম্বরেই মেসেজ/নোটিফিকেশন যাবে।
+            </div>
+          )}
+          <Field label="TrxID *">
+            <input required value={form.trx_id} onChange={(e) => setForm({ ...form, trx_id: e.target.value.toUpperCase() })} placeholder="যেমন: 9HX7K2LMNP" />
+          </Field>
+          <Field label="পেমেন্টের স্ক্রিনশট (থাকলে দাও)">
             <input type="file" accept="image/jpeg,image/png,image/webp"
               onChange={(e) => setScreenshot(e.target.files?.[0] ?? null)} />
           </Field>

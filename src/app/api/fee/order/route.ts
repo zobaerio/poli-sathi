@@ -109,21 +109,22 @@ async function createOrder(req: NextRequest, db: SupabaseClient, userId: string)
   const feeType = f("fee_type", 40);
   const paymentMethod = f("payment_method", 20);
   const senderNumber = f("sender_number", 20).replace(/[\s-]/g, "");
+  const contactNumber = (f("contact_number", 20) || phone).replace(/[\s-]/g, "");
   const trxId = f("trx_id", 30).toUpperCase();
   const note = f("note", 500);
   const directoryEntryId = f("directory_entry_id", 60);
 
   if (!studentName) return err("তোমার নাম দাও।");
   if (!roll) return err("রোল নম্বর দাও।");
-  if (!PHONE_RE.test(phone)) return err("মোবাইল নম্বর ঠিক নয় (১১ সংখ্যার নম্বর দাও)।");
-  if (!instituteName) return err("প্রতিষ্ঠান বেছে নাও।");
-  if (!department) return err("ডিপার্টমেন্ট দাও।");
   if (!Number.isInteger(semester) || semester < 1 || semester > 8) return err("সেমিস্টার বেছে নাও।");
+  if (!instituteName) return err("প্রতিষ্ঠান বেছে নাও।");
+  if (!PHONE_RE.test(contactNumber)) return err("যে নম্বরে মেসেজ/নোটিফিকেশন পেতে চাও সেটি ঠিক নয় (১১ সংখ্যার নম্বর দাও)।");
+  if (!department) return err("ডিপার্টমেন্ট দাও।");
   if (!FEE_TYPES.some((t) => t.key === feeType)) return err("ফির ধরন বেছে নাও।");
   if (paymentMethod !== "bkash" && paymentMethod !== "nagad") return err("পেমেন্ট মাধ্যম (বিকাশ/নগদ) বেছে নাও।");
   if (paymentMethod === "bkash" && !config.bkash_number) return err("বিকাশে পেমেন্ট এখন পাওয়া যাচ্ছে না। নগদ বেছে নাও।");
   if (paymentMethod === "nagad" && !config.nagad_number) return err("নগদে পেমেন্ট এখন পাওয়া যাচ্ছে না। বিকাশ বেছে নাও।");
-  if (!PHONE_RE.test(senderNumber)) return err("যে নম্বর থেকে টাকা পাঠিয়েছ সেটি ঠিক নয়।");
+  if (!PHONE_RE.test(senderNumber)) return err("যে নম্বর থেকে টাকা পাঠিয়েছো সেটি ঠিক নয় (১১ সংখ্যার নম্বর দাও)।");
   if (!/^[A-Z0-9]{6,30}$/.test(trxId)) return err("TrxID ঠিকমতো দাও (পেমেন্টের মেসেজে থাকে)।");
 
   // Fee amount: from the verified directory when referenced, else manual.
@@ -149,21 +150,23 @@ async function createOrder(req: NextRequest, db: SupabaseClient, userId: string)
   if (dup && dup.length > 0)
     return err("এই TrxID দিয়ে আগেই একটি অর্ডার করা হয়েছে। ভুল হলে যোগাযোগ করো।", 409);
 
+  // Screenshot is optional; TrxID + sender number are the payment proof.
   const screenshot = form.get("screenshot");
-  if (!(screenshot instanceof File) || screenshot.size === 0)
-    return err("পেমেন্টের স্ক্রিনশট দাও।");
-  if (screenshot.size > 5 * 1024 * 1024) return err("স্ক্রিনশট ৫ MB-এর বেশি হতে পারবে না।");
-  const ext = (screenshot.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (!["jpg", "jpeg", "png", "webp"].includes(ext))
-    return err("স্ক্রিনশট শুধু ছবি (JPG/PNG/WEBP) হতে হবে।");
-
+  const hasScreenshot = screenshot instanceof File && screenshot.size > 0;
   const orderCode = makeOrderCode();
-  const screenshotPath = `${userId}/${orderCode}.${ext}`;
-  const up = await db.storage.from(BUCKET).upload(
-    screenshotPath, await screenshot.arrayBuffer(),
-    { contentType: screenshot.type || "image/jpeg" },
-  );
-  if (up.error) return err("স্ক্রিনশট আপলোড করা গেল না। আবার চেষ্টা করো।", 500);
+  let screenshotPath: string | null = null;
+  if (hasScreenshot) {
+    if (screenshot.size > 5 * 1024 * 1024) return err("স্ক্রিনশট ৫ MB-এর বেশি হতে পারবে না।");
+    const ext = (screenshot.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!["jpg", "jpeg", "png", "webp"].includes(ext))
+      return err("স্ক্রিনশট শুধু ছবি (JPG/PNG/WEBP) হতে হবে।");
+    screenshotPath = `${userId}/${orderCode}.${ext}`;
+    const up = await db.storage.from(BUCKET).upload(
+      screenshotPath, await screenshot.arrayBuffer(),
+      { contentType: screenshot.type || "image/jpeg" },
+    );
+    if (up.error) return err("স্ক্রিনশট আপলোড করা গেল না। আবার চেষ্টা করো।", 500);
+  }
 
   const fullNote = [
     note,
@@ -174,19 +177,21 @@ async function createOrder(req: NextRequest, db: SupabaseClient, userId: string)
   const row: Record<string, unknown> = {
     user_id: userId, order_code: orderCode, student_name: studentName, roll,
     registration_number: registration || null,
-    phone, institute_name: instituteName, department, semester,
+    phone: contactNumber, contact_number: contactNumber,
+    institute_name: instituteName, department, semester,
     shift, group_name: groupName, fee_type: feeType,
     fee_amount: feeAmount, service_charge: serviceCharge, total,
     payment_method: paymentMethod, sender_number: senderNumber, trx_id: trxId,
     screenshot_path: screenshotPath, note: fullNote, status: "verifying",
   };
   let ins = await db.from("fee_orders").insert(row).select("*").single();
-  if (ins.error && /registration_number/.test(ins.error.message)) {
+  if (ins.error && /registration_number|contact_number/.test(ins.error.message)) {
     delete row.registration_number;
+    delete row.contact_number;
     ins = await db.from("fee_orders").insert(row).select("*").single();
   }
   if (ins.error || !ins.data) {
-    await db.storage.from(BUCKET).remove([screenshotPath]);
+    if (screenshotPath) await db.storage.from(BUCKET).remove([screenshotPath]);
     if (ins.error?.code === "23505")
       return err("এই TrxID দিয়ে আগেই একটি অর্ডার করা হয়েছে। ভুল হলে যোগাযোগ করো।", 409);
     return err("অর্ডার করা গেল না। আবার চেষ্টা করো।", 500);

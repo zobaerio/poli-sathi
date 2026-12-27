@@ -35,7 +35,7 @@ export type FeeDirectoryEntry = {
 };
 export type FeeOrder = {
   id: string; user_id: string; order_code: string; student_name: string; roll: string;
-  phone: string; institute_name: string; department: string; semester: number;
+  phone: string; contact_number: string | null; institute_name: string; department: string; semester: number;
   shift: string; group_name: string; fee_type: string; fee_amount: number;
   service_charge: number; total: number; payment_method: string; sender_number: string;
   trx_id: string; screenshot_path: string | null; note: string | null;
