@@ -13,6 +13,7 @@ import {
   type AdminAccount, type AdminPermission,
 } from "@/lib/admin/auth";
 import { FEE_TYPES, feeTypeLabel } from "@/lib/types";
+import { grantOwnerAdminSession, isOwnerSignedIn } from "@/lib/admin/owner";
 import { sendPushToUser } from "@/lib/push-server";
 
 export const runtime = "nodejs";
@@ -256,6 +257,20 @@ async function dispatch(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
     const g = requireDb();
     if (!g.ok) return NextResponse.json({ configured: false, needs_setup: false });
     return NextResponse.json({ configured: true, needs_setup: !(await mainExists(g.db)) });
+  }
+  if (route === "owner-status" && method === "GET") {
+    // Reveals only to the signed-in user whether THEY are the owner.
+    return NextResponse.json({ is_owner: await isOwnerSignedIn() });
+  }
+  if (route === "owner-login" && method === "POST") {
+    // Google/email sign-in with the owner's verified email -> Main Admin.
+    const g = requireDb();
+    if (!g.ok) return g.response;
+    const grant = await grantOwnerAdminSession(g.db);
+    if (!grant) return jsonError("এই অ্যাকাউন্টে অ্যাডমিন অ্যাক্সেস নেই।", 403);
+    const res = NextResponse.json({ admin: toPublicAdmin(grant.admin) });
+    res.headers.set("Set-Cookie", sessionCookie(grant.token, grant.expiresAt));
+    return res;
   }
   if (route === "setup" && method === "POST") return handleSetup(req);
   if (route === "login" && method === "POST") return handleLogin(req);

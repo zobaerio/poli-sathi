@@ -61,7 +61,7 @@ export default function LoginPage() {
     setBusy(true);
     const { error } = await sb.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: `${window.location.origin}/auth/callback` },
+      options: { redirectTo: `${window.location.origin}/auth/callback${(() => { const n = new URLSearchParams(window.location.search).get("next"); return n && n.startsWith("/") && !n.startsWith("//") ? `?next=${encodeURIComponent(n)}` : ""; })()}` },
     });
     if (error) { setBusy(false); setNotice("Google লগইন শুরু করা যায়নি — আবার চেষ্টা করো।"); }
   };

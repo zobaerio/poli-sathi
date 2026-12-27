@@ -28,10 +28,17 @@ export default function MorePage() {
   const { configured, loading, userId, email, profile, refreshProfile } = useAuth();
   const [localProf, setLocalProf] = useState<Profile | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [isOwner, setIsOwner] = useState(false);
   const router = useRouter();
   const prof = profile ?? localProf;
 
   useEffect(() => { setLocalProf(localProfile()); }, []);
+  useEffect(() => {
+    if (!userId) { setIsOwner(false); return; }
+    fetch("/api/admin/owner-status", { cache: "no-store" })
+      .then((r) => r.json()).then((j) => setIsOwner(j.is_owner === true))
+      .catch(() => setIsOwner(false));
+  }, [userId]);
 
   const logout = async () => {
     const sb = supabaseBrowser();
@@ -103,6 +110,18 @@ export default function MorePage() {
       </section>
 
       <div style={{ display: "grid", gap: 10 }}>
+        {isOwner && (
+          <Link href="/admin" className="card spread" style={{ padding: "12px 14px", border: "2px solid var(--teal2)" }}>
+            <div className="row">
+              <IconBadge name="shield" i={0} size={46} />
+              <div>
+                <div style={{ fontWeight: 800 }}>মেইন অ্যাডমিন প্যানেল</div>
+                <div className="small muted">ফি অর্ডার, মডারেটর, নোটিশ — সব নিয়ন্ত্রণ</div>
+              </div>
+            </div>
+            <span style={{ color: "var(--muted)" }}><Icon name="chev" size={19} /></span>
+          </Link>
+        )}
         {MENU.map((m, i) => (
           <Link key={m.href} href={m.href} className="card spread" style={{ padding: "12px 14px" }}>
             <div className="row" style={{ minWidth: 0 }}>

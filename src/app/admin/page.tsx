@@ -55,7 +55,15 @@ export default function AdminPage() {
       setAdmin(j.admin);
       setState("ready");
     } catch {
-      setState("login");
+      // Owner signed in to the app with Google/email gets Main Admin directly.
+      try {
+        const j = await api<{ admin: Admin }>("owner-login", { method: "POST" });
+        setAdmin(j.admin);
+        setState("ready");
+        toast("মেইন অ্যাডমিন হিসেবে লগইন হয়েছে");
+      } catch {
+        setState("login");
+      }
     }
   }, []);
   useEffect(() => { loadMe(); }, [loadMe]);
@@ -115,6 +123,12 @@ export default function AdminPage() {
           <button className="btn" style={{ width: "100%" }} onClick={login} disabled={busy}>
             {busy ? "অপেক্ষা করো…" : "লগইন করো"}
           </button>
+          <Link href="/login?next=/admin" className="btn" style={{ width: "100%", marginTop: 10, background: "linear-gradient(135deg,var(--teal2),var(--indigo))", textDecoration: "none", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            Google দিয়ে মেইন অ্যাডমিন লগইন
+          </Link>
+          <div className="small muted" style={{ textAlign: "center", marginTop: 8 }}>
+            মালিকের Google অ্যাকাউন্ট দিয়ে অ্যাপে লগইন করলেই সরাসরি মেইন অ্যাডমিন অ্যাক্সেস পাওয়া যাবে।
+          </div>
           <div className="small muted" style={{ textAlign: "center", marginTop: 14 }}>
             প্রথমবার সেটআপ বা ইনভাইট কোডের জন্য রেজাল্ট পেজের লুকানো বার থেকে ঢোকো।{" "}
             <Link href="/" style={{ color: "var(--teal)", fontWeight: 700 }}>হোমে ফিরো</Link>
