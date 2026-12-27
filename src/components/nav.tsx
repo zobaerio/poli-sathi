@@ -1,0 +1,42 @@
+"use client";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Icon } from "./icons";
+
+const ITEMS = [
+  { href: "/", label: "হোম", icon: "home" },
+  { href: "/chat", label: "চ্যাট", icon: "chat" },
+  { href: "/deadlines", label: "ডেডলাইন", icon: "calendar" },
+  { href: "/notices", label: "নোটিশ", icon: "notice" },
+  { href: "/info", label: "তথ্য", icon: "book" },
+  { href: "/more", label: "আরও", icon: "grid" },
+];
+export function BottomNav() {
+  const path = usePathname();
+  return (
+    <nav className="bottom-nav" aria-label="প্রধান মেনু">
+      {ITEMS.map((it) => {
+        const on = it.href === "/" ? path === "/" : path.startsWith(it.href);
+        return (
+          <Link key={it.href} href={it.href} className={`nav-item ${on ? "on" : ""}`}>
+            <Icon name={it.icon} size={23} />{it.label}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+export function ThemeToggle() {
+  const toggle = () => {
+    const el = document.documentElement;
+    const next = el.dataset.theme === "dark" ? "light" : "dark";
+    el.dataset.theme = next;
+    try { localStorage.setItem("ps-theme", next); } catch { /* ignore */ }
+  };
+  return (
+    <button onClick={toggle} aria-label="ডার্ক মোড" className="glass"
+      style={{ width: 44, height: 44, borderRadius: 15, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+      <Icon name="moon" size={21} />
+    </button>
+  );
+}
