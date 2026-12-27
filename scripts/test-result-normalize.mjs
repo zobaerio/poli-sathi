@@ -52,4 +52,64 @@ assert.deepEqual(normalizeResult([]).semesters, []);
 assert.deepEqual(normalizeResult(null).semesters, []);
 assert.deepEqual(normalizeResult({}).semesters, []);
 
+// Owner bug 2026-12-27: ONE referred subject must not show as two "(T)".
+// Same subject in latest publication list AND currentFailedSubjects,
+// with unknown key variants / bare entries mixed in.
+const dup = normalizeResult([{
+  regulation: 2022,
+  currentFailedSubjects: [
+    { subjectId: "25931", failureType: "T", semester: 5 },
+    { type: "T" },
+    "25931(T)",
+  ],
+  semesterResults: [
+    { semester: 5, status: "failed", results: [
+      { date: "2026-11-10", semester: 5, failedSubjects: [
+        { subject: { code: "25931", name: "Mathematics-III" }, type: "T" },
+        { type: "T" },
+      ] },
+    ] },
+  ],
+}], "2022");
+assert.equal(dup.semesters[0].referred.length, 1);
+assert.equal(dup.semesters[0].referred[0].code, "25931");
+assert.equal(dup.semesters[0].referred[0].name, "Mathematics-III");
+assert.deepEqual(dup.semesters[0].referred[0].types, ["T"]);
+
+// Theory + practical of the same subject = one referred subject.
+const tp = normalizeResult([{
+  regulation: 2022, currentFailedSubjects: [],
+  semesterResults: [{ semester: 3, status: "failed", results: [
+    { date: "2026-01-01", semester: 3, failedSubjects: ["26432(T)", "26432(P)", "25931 Mathematics-III (T)"] },
+  ] }],
+}], "2022");
+assert.equal(tp.semesters[0].referred.length, 2);
+assert.equal(tp.semesters[0].referred[0].name, "Surveying-I");
+assert.deepEqual(tp.semesters[0].referred[0].types, ["T", "P"]);
+assert.equal(tp.semesters[0].referred[0].type, "T+P");
+
+// Stale record-level list must not override latest publication list.
+const stale = normalizeResult([{
+  regulation: 2022,
+  currentFailedSubjects: [{ code: "25722", type: "T", semester: 5 }],
+  semesterResults: [{ semester: 5, status: "failed", results: [
+    { date: "2026-11-10", semester: 5, failedSubjects: [{ code: "25931", type: "T" }] },
+  ] }],
+}], "2022");
+assert.deepEqual(stale.semesters[0].referred.map((r) => r.code), ["25931"]);
+
+// Subject-wise grades pass through only when present.
+const subj = normalizeResult([{
+  regulation: 2022, currentFailedSubjects: [],
+  semesterResults: [{ semester: 1, status: "passed", results: [
+    { date: "2025-01-01", semester: 1, gpa: 3.5, subjects: [
+      { subjectCode: "25911", grade: "A", gradePoint: 3.75, credit: 4 },
+      { subjectCode: "25711", grade: "A+", marks: 82 },
+    ] },
+  ] }],
+}], "2022");
+assert.equal(subj.semesters[0].subjects.length, 2);
+assert.equal(subj.semesters[0].subjects[0].name, "Mathematics-I");
+assert.equal(subj.semesters[0].subjects[1].marks, "82");
+
 console.log("result-normalize: all fixture tests passed");

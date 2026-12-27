@@ -53,7 +53,20 @@ type SemesterResult = {
   gpa: string | null;
   cgpa: string | null;
   published_at: string | null;
-  referred: { code: string | null; name: string | null; type: string | null }[];
+  referred: {
+    code: string | null;
+    name: string | null;
+    type: string | null;
+    types?: string[];
+  }[];
+  subjects?: {
+    code: string | null;
+    name: string | null;
+    grade: string | null;
+    gradePoint: string | null;
+    marks: string | null;
+    credit: string | null;
+  }[];
 };
 type EasyResult = {
   institute: string | null;
@@ -87,6 +100,21 @@ const lsSet = (key: string, value: unknown) => {
 };
 const toEnDigits = (s: string) =>
   s.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)));
+
+const typeBn = (types?: string[], type?: string | null): string => {
+  const parts = types?.length ? types : type ? type.split("+") : [];
+  const bn = parts
+    .map((t) => (t === "T" ? "তত্ত্বীয়" : t === "P" ? "ব্যবহারিক" : t))
+    .filter(Boolean);
+  return bn.length ? ` (${bn.join(" + ")})` : "";
+};
+const referredLabel = (r: {
+  code: string | null;
+  name: string | null;
+  type: string | null;
+  types?: string[];
+}): string =>
+  `${r.name ?? "বিষয়"}${r.code ? ` (${r.code})` : ""}${typeBn(r.types, r.type)}`;
 
 function semesterLabel(raw: string | null, idx: number): string {
   if (raw) {
@@ -275,10 +303,14 @@ export default function ResultPage() {
       `রেজাল্ট — রোল: ${rollText}`,
       r.curriculum ?? curriculum.bn,
       r.institute ?? "",
-      ...r.semesters.map(
-        (s, i) =>
-          `${semesterLabel(s.semester, i)}: ${s.gpa ? `GPA ${s.gpa}` : s.referred.length ? `রেফার্ড ${bnNum(s.referred.length)}টি বিষয়` : "—"}`,
-      ),
+      ...r.semesters.flatMap((s, i) => [
+        `${semesterLabel(s.semester, i)}: ${s.gpa ? `GPA ${s.gpa}` : s.referred.length ? `রেফার্ড ${bnNum(s.referred.length)}টি বিষয়` : "—"}`,
+        ...s.referred.map((ref) => `  রেফার্ড: ${referredLabel(ref)}`),
+        ...(s.subjects ?? []).map(
+          (sub) =>
+            `  ${sub.name ?? sub.code ?? "বিষয়"}: ${sub.marks ? `নম্বর ${sub.marks}` : sub.grade ? `গ্রেড ${sub.grade}` : sub.gradePoint ? `গ্রেড পয়েন্ট ${sub.gradePoint}` : ""}`,
+        ),
+      ]),
       r.cgpa ? `CGPA: ${r.cgpa}` : "",
       "পলি সাথী অ্যাপ থেকে",
     ].filter(Boolean);
@@ -298,8 +330,9 @@ export default function ResultPage() {
 
   const downloadCard = (r: EasyResult, rollText: string) => {
     const W = 900;
+    const referredCount = r.semesters.reduce((n, s) => n + s.referred.length, 0);
     const rows = r.semesters.length;
-    const H = 420 + rows * 64 + (r.cgpa ? 90 : 30);
+    const H = 420 + rows * 64 + referredCount * 44 + (r.cgpa ? 90 : 30);
     const canvas = document.createElement("canvas");
     canvas.width = W;
     canvas.height = H;
@@ -347,6 +380,12 @@ export default function ResultPage() {
       );
       ctx.textAlign = "left";
       y += 64;
+      s.referred.forEach((ref) => {
+        ctx.fillStyle = "#fecaca";
+        ctx.font = "500 28px 'Hind Siliguri', sans-serif";
+        ctx.fillText(`রেফার্ড: ${referredLabel(ref)}`.slice(0, 58), 84, y - 18);
+        y += 44;
+      });
     });
     if (r.cgpa) {
       ctx.font = "800 46px 'Hind Siliguri', sans-serif";
@@ -423,12 +462,68 @@ export default function ResultPage() {
                 <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
                   {s.referred.map((ref, j) => (
                     <li key={j} style={{ color: "var(--danger)", fontSize: 14.5 }}>
-                      {ref.code ? `${ref.code} — ` : ""}{ref.name ?? ""}
-                      {ref.type ? ` (${ref.type})` : ""}
+                      {referredLabel(ref)}
                     </li>
                   ))}
                 </ul>
               )}
+              <details style={{ marginTop: 10 }}>
+                <summary
+                  style={{ cursor: "pointer", fontWeight: 700, fontSize: 14.5, color: "var(--accent)" }}
+                >
+                  বিস্তারিত দেখো
+                </summary>
+                <div style={{ marginTop: 8 }}>
+                  {s.subjects && s.subjects.length > 0 ? (
+                    <div style={{ overflowX: "auto" }}>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>বিষয়</th>
+                            <th>কোড</th>
+                            {s.subjects.some((x) => x.marks) && <th>নম্বর</th>}
+                            {s.subjects.some((x) => x.grade) && <th>গ্রেড</th>}
+                            {s.subjects.some((x) => x.gradePoint) && <th>গ্রেড পয়েন্ট</th>}
+                            {s.subjects.some((x) => x.credit) && <th>ক্রেডিট</th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {s.subjects.map((sub, j) => (
+                            <tr key={j}>
+                              <td>{sub.name ?? "—"}</td>
+                              <td>{sub.code ?? "—"}</td>
+                              {s.subjects!.some((x) => x.marks) && <td>{sub.marks ?? "—"}</td>}
+                              {s.subjects!.some((x) => x.grade) && <td>{sub.grade ?? "—"}</td>}
+                              {s.subjects!.some((x) => x.gradePoint) && (
+                                <td>{sub.gradePoint ?? "—"}</td>
+                              )}
+                              {s.subjects!.some((x) => x.credit) && <td>{sub.credit ?? "—"}</td>}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="small muted">
+                      বোর্ড বিষয়ভিত্তিক নম্বর প্রকাশ করে না, গ্রেড প্রকাশ করে। এই সেমিস্টারের
+                      বিষয়ভিত্তিক গ্রেড দেখতে নিচের মার্কশিট ফর্মে রোল ও রেজিস্ট্রেশন নম্বর দাও।
+                      <div style={{ marginTop: 8 }}>
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            document
+                              .getElementById("official-result")
+                              ?.scrollIntoView({ behavior: "smooth" });
+                            window.dispatchEvent(new Event("ps-open-official"));
+                          }}
+                        >
+                          বিষয়ভিত্তিক গ্রেড দেখো
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </details>
             </div>
           ))
         ) : (
@@ -660,6 +755,12 @@ function OfficialForm() {
     if (open && !token && !loadingCaptcha) void loadCaptcha();
   }, [open, token, loadingCaptcha, loadCaptcha]);
 
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener("ps-open-official", onOpen);
+    return () => window.removeEventListener("ps-open-official", onOpen);
+  }, []);
+
   const selected = curriculums.find((c) => c.code === code);
   const maxSemester = selected?.totalSemesters ?? 8;
   const years = useMemo(() => {
@@ -715,7 +816,7 @@ function OfficialForm() {
   };
 
   return (
-    <section className="card" style={{ marginTop: 16 }}>
+    <section className="card" id="official-result" style={{ marginTop: 16 }}>
       <button
         className="spread"
         style={{ width: "100%", background: "none", border: "none", padding: 0, color: "inherit" }}
@@ -853,6 +954,12 @@ function OfficialResultView({ data }: { data: unknown }) {
         </div>
       )}
       {rows.length > 0 ? (
+        <>
+        {!Object.keys(rows[0]).some((h) => /নম্বর|marks/i.test(h)) && (
+          <div className="small muted" style={{ marginBottom: 8 }}>
+            বোর্ড বিষয়ভিত্তিক নম্বর প্রকাশ করে না, গ্রেড প্রকাশ করে — তাই এখানে গ্রেডই দেখানো হচ্ছে।
+          </div>
+        )}
         <div style={{ overflowX: "auto" }}>
           <table>
             <thead>
@@ -873,6 +980,7 @@ function OfficialResultView({ data }: { data: unknown }) {
             </tbody>
           </table>
         </div>
+        </>
       ) : (
         <div className="muted small">মার্কশিটের তথ্য এসেছে, কিন্তু সাজানো যাচ্ছে না।</div>
       )}
@@ -881,6 +989,12 @@ function OfficialResultView({ data }: { data: unknown }) {
 }
 
 const LABELS: Record<string, string> = {
+  subjectCode: "বিষয় কোড", subject_code: "বিষয় কোড", code: "বিষয় কোড",
+  subjectName: "বিষয়", subject_name: "বিষয়", subject: "বিষয়",
+  grade: "গ্রেড", letterGrade: "গ্রেড", gradePoint: "গ্রেড পয়েন্ট",
+  grade_point: "গ্রেড পয়েন্ট", gp: "গ্রেড পয়েন্ট", credit: "ক্রেডিট",
+  credits: "ক্রেডিট", creditHour: "ক্রেডিট", marks: "নম্বর",
+  obtainedMarks: "প্রাপ্ত নম্বর", totalMarks: "মোট নম্বর",
   studentName: "নাম", name: "নাম", fatherName: "পিতার নাম", motherName: "মাতার নাম",
   rollNo: "রোল", roll: "রোল", registrationNo: "রেজিস্ট্রেশন", instituteName: "প্রতিষ্ঠান",
   institute: "প্রতিষ্ঠান", curriculumName: "শিক্ষাক্রম", curriculum: "শিক্ষাক্রম",
