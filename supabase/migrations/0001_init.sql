@@ -31,24 +31,8 @@ begin
 end;
 $$;
 
--- True when either user has blocked the other (chat visibility filter).
--- SECURITY DEFINER so the chat_messages policy can consult chat_blocks
--- without being limited by that table's owner-only RLS.
-create or replace function public.is_blocked(a uuid, b uuid)
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select exists (
-    select 1 from public.chat_blocks
-    where (user_id = a and blocked_user_id = b)
-       or (user_id = b and blocked_user_id = a)
-  );
-$$;
-revoke all on function public.is_blocked(uuid, uuid) from public;
-grant execute on function public.is_blocked(uuid, uuid) to authenticated;
+-- NOTE: public.is_blocked() is defined after the chat_blocks table below
+-- (SQL functions are body-validated at creation time).
 
 -- ============================================================================
 -- 1. Institutes (public reference data, seeded from the DTE official list)
@@ -322,6 +306,25 @@ create table public.chat_blocks (
   check (user_id <> blocked_user_id),
   unique (user_id, blocked_user_id)
 );
+
+-- True when either user has blocked the other (chat visibility filter).
+-- SECURITY DEFINER so the chat_messages policy can consult chat_blocks
+-- without being limited by that table's owner-only RLS.
+create or replace function public.is_blocked(a uuid, b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.chat_blocks
+    where (user_id = a and blocked_user_id = b)
+       or (user_id = b and blocked_user_id = a)
+  );
+$$;
+revoke all on function public.is_blocked(uuid, uuid) from public;
+grant execute on function public.is_blocked(uuid, uuid) to authenticated;
 
 -- Chat reports (moderation queue; read by admin via service role).
 create table public.chat_reports (
