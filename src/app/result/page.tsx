@@ -49,6 +49,7 @@ const SESSIONS = (() => {
 
 type SemesterResult = {
   semester: string | null;
+  status?: string | null;
   gpa: string | null;
   cgpa: string | null;
   published_at: string | null;
@@ -406,6 +407,8 @@ export default function ResultPage() {
                   </span>
                 ) : s.referred.length ? (
                   <span className="chip chip-red">রেফার্ড {bnNum(s.referred.length)}টি বিষয়</span>
+                ) : s.status && /fail|refer/i.test(s.status) ? (
+                  <span className="chip chip-red">রেফার্ড আছে</span>
                 ) : (
                   <span className="chip">GPA প্রকাশ হয়নি</span>
                 )}
@@ -473,10 +476,13 @@ export default function ResultPage() {
             <select value={session} onChange={(e) => setSession(e.target.value)}>
               {SESSIONS.map((s) => (
                 <option key={s.label} value={s.label}>
-                  {bnNum(s.label)} (প্রবিধান {bnNum(s.regulation)})
+                  {bnNum(s.label)}
                 </option>
               ))}
             </select>
+            <div className="small muted" style={{ marginTop: 4 }}>
+              প্রবিধান {bnNum(regulation ?? "")}
+            </div>
           </Field>
           <Field label="রোল নম্বর">
             <input

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createHash } from "crypto";
+import { normalizeResult } from "@/lib/result-normalize";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,82 +43,6 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 const cache = new Map<string, { at: number; body: unknown }>();
 
 type AnyObj = Record<string, unknown>;
-const isObj = (v: unknown): v is AnyObj =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-const pick = (o: AnyObj, keys: string[]): unknown => {
-  for (const k of keys) if (o[k] !== undefined && o[k] !== null && o[k] !== "") return o[k];
-  return null;
-};
-
-type NormalizedSemester = {
-  semester: string | null;
-  gpa: string | null;
-  cgpa: string | null;
-  published_at: string | null;
-  referred: { code: string | null; name: string | null; type: string | null }[];
-};
-
-function normalizeReferred(v: unknown): NormalizedSemester["referred"] {
-  if (!Array.isArray(v)) return [];
-  return v.map((item) => {
-    if (isObj(item)) {
-      return {
-        code: (pick(item, ["code", "subjectCode", "subject_code"]) as string) ?? null,
-        name: (pick(item, ["name", "subjectName", "subject_name", "subject"]) as string) ?? null,
-        type: (pick(item, ["type", "failureType", "failType", "status"]) as string) ?? null,
-      };
-    }
-    return { code: null, name: String(item), type: null };
-  });
-}
-
-/** Defensive normalization: upstream field names vary by curriculum. */
-function normalizeResult(data: unknown) {
-  const root: AnyObj = isObj(data) ? data : {};
-  const student: AnyObj = isObj(root.student) ? root.student : root;
-  const semestersRaw =
-    (Array.isArray(root.semesters) && root.semesters) ||
-    (Array.isArray(root.results) && root.results) ||
-    (Array.isArray(root.semesterResults) && root.semesterResults) ||
-    (Array.isArray(data) ? data : []);
-
-  const semesters: NormalizedSemester[] = (semestersRaw as unknown[])
-    .filter(isObj)
-    .map((s) => ({
-      semester:
-        (pick(s, ["semester", "semesterName", "semester_name", "term"]) as string) ?? null,
-      gpa: (() => {
-        const v = pick(s, ["gpa", "GPA", "gradePoint", "gp"]);
-        return v === null ? null : String(v);
-      })(),
-      cgpa: (() => {
-        const v = pick(s, ["cgpa", "CGPA"]);
-        return v === null ? null : String(v);
-      })(),
-      published_at:
-        (pick(s, ["publishedAt", "published_at", "publishDate", "publicationDate", "date"]) as string) ??
-        null,
-      referred: normalizeReferred(
-        pick(s, ["referredSubjects", "referred_subjects", "referred", "failedSubjects", "failSubjects"]),
-      ),
-    }));
-
-  const cgpaRaw = pick(student, ["cgpa", "CGPA"]) ??
-    [...semesters].reverse().find((s) => s.cgpa)?.cgpa ?? null;
-  return {
-    institute:
-      (pick(student, ["institute", "instituteName", "institute_name", "institution"]) as string) ??
-      (pick(root, ["institute", "instituteName"]) as string) ?? null,
-    curriculum:
-      (pick(student, ["curriculum", "curriculumName", "exam", "examination"]) as string) ??
-      (pick(root, ["curriculum", "curriculumName"]) as string) ?? null,
-    regulation:
-      (pick(student, ["regulation", "regulationYear"]) as string) ??
-      (pick(root, ["regulation"]) as string) ?? null,
-    cgpa: cgpaRaw === null ? null : String(cgpaRaw),
-    semesters,
-  };
-}
 
 export async function POST(req: Request) {
   let body: AnyObj;
@@ -150,29 +75,39 @@ export async function POST(req: Request) {
     return NextResponse.json(hit.body as AnyObj);
   }
 
-  const params = new URLSearchParams({ roll, curriculumId });
-  if (regulation) params.set("regulation", regulation);
-  let upstream: Response;
-  try {
-    upstream = await fetch(
-      `https://btebresultszone.com/api/student-results?${params.toString()}`,
-      {
-        headers: { "user-agent": UA, accept: "application/json" },
-        signal: AbortSignal.timeout(15000),
-        cache: "no-store",
-      },
-    );
-  } catch {
+  const fetchUpstream = async (reg: string): Promise<AnyObj | "busy"> => {
+    const params = new URLSearchParams({ roll, curriculumId });
+    if (reg) params.set("regulation", reg);
+    let upstream: Response;
+    try {
+      upstream = await fetch(
+        `https://btebresultszone.com/api/student-results?${params.toString()}`,
+        {
+          headers: { "user-agent": UA, accept: "application/json" },
+          signal: AbortSignal.timeout(15000),
+          cache: "no-store",
+        },
+      );
+    } catch {
+      return "busy";
+    }
+    if (upstream.status === 429 || upstream.status >= 500) return "busy";
+    try {
+      return (await upstream.json()) as AnyObj;
+    } catch {
+      return "busy";
+    }
+  };
+
+  let json = await fetchUpstream(regulation);
+  if (json === "busy") {
     return NextResponse.json({ ok: false, error: "server_busy" }, { status: 503 });
   }
-  if (upstream.status === 429 || upstream.status >= 500) {
-    return NextResponse.json({ ok: false, error: "server_busy" }, { status: 503 });
-  }
-  let json: AnyObj;
-  try {
-    json = (await upstream.json()) as AnyObj;
-  } catch {
-    return NextResponse.json({ ok: false, error: "server_busy" }, { status: 503 });
+  // A wrong session choice filters the student's record out upstream;
+  // retry once without the regulation filter before saying not found.
+  if (json.success === false && regulation && !/invalid curriculum/i.test(String(json.error ?? ""))) {
+    const retry = await fetchUpstream("");
+    if (retry !== "busy" && retry.success !== false) json = retry;
   }
 
   if (json.success === false) {
@@ -184,8 +119,12 @@ export async function POST(req: Request) {
   }
 
   const data = (json.data ?? json.result ?? json) as unknown;
-  const normalized = normalizeResult(data);
-  const responseBody = { ok: true, result: normalized, data };
+  const normalized = normalizeResult(data, regulation || undefined);
+  if (!normalized.semesters.length) {
+    return NextResponse.json({ ok: false, error: "not_found" }, { status: 404 });
+  }
+  // Raw upstream payload is not forwarded (it carries the roll).
+  const responseBody = { ok: true, result: normalized };
   if (cache.size > 200) cache.clear();
   cache.set(cacheKey, { at: Date.now(), body: responseBody });
   return NextResponse.json(responseBody);
