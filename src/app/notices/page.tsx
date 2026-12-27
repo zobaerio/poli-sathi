@@ -29,6 +29,15 @@ const SOURCE_LABEL: Record<string, string> = {
   dte: "কারিগরি শিক্ষা অধিদপ্তর",
   admission: "BTEB ভর্তি পোর্টাল",
   institute: "প্রতিষ্ঠান",
+  moderator: "মডারেটর",
+};
+
+// Moderator notices live in official_notices with source='moderator'
+// (migration 0006 adds these columns; lib/types is owned elsewhere).
+type NoticeRow = OfficialNotice & {
+  contributor_name?: string | null;
+  institute_name?: string | null;
+  details?: string | null;
 };
 const FOLLOW_SOURCES = [
   { key: "bteb", label: "BTEB" },
@@ -72,8 +81,8 @@ async function shareText(title: string, text: string, url?: string) {
 
 export default function NoticesPage() {
   const { configured, userId, profile } = useAuth();
-  const [tab, setTab] = useState<"official" | "institute" | "student">("official");
-  const [notices, setNotices] = useState<OfficialNotice[]>([]);
+  const [tab, setTab] = useState<"official" | "moderator" | "institute" | "student">("official");
+  const [notices, setNotices] = useState<NoticeRow[]>([]);
   const [studentInfo, setStudentInfo] = useState<StudentInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -107,7 +116,7 @@ export default function NoticesPage() {
         .order("created_at", { ascending: false }).limit(100),
       sb.from("institutes").select("*").eq("approved", true),
     ]);
-    setNotices((noticeRes.data ?? []) as OfficialNotice[]);
+    setNotices((noticeRes.data ?? []) as NoticeRow[]);
     setStudentInfo((infoRes.data ?? []) as StudentInfo[]);
     setDbInstitutes((instRes.data ?? []) as Institute[]);
     if (userId) {
@@ -210,16 +219,28 @@ export default function NoticesPage() {
     toast("এই ফোনে রিমাইন্ডারে যোগ হয়েছে");
   };
 
-  const matches = (n: OfficialNotice) => {
+  const matches = (n: NoticeRow) => {
     if (category !== "all" && n.category !== category) return false;
     if (onlyBookmarked && !bookmarks.includes(n.id)) return false;
-    if (search && !`${n.title} ${n.key_fact ?? ""}`.toLowerCase().includes(search.toLowerCase()))
+    if (
+      search &&
+      !`${n.title} ${n.key_fact ?? ""} ${n.details ?? ""} ${n.institute_name ?? ""} ${n.contributor_name ?? ""}`
+        .toLowerCase()
+        .includes(search.toLowerCase())
+    )
       return false;
     return true;
   };
-  const official = notices.filter((n) => n.source !== "institute" && matches(n));
+  // Auto-synced official notices only — moderator notices stay separate.
+  const official = notices.filter(
+    (n) => n.source !== "institute" && (n.source as string) !== "moderator" && matches(n),
+  );
+  const moderatorNotices = notices.filter((n) => (n.source as string) === "moderator" && matches(n));
   const instituteNotices = notices.filter(
-    (n) => n.source === "institute" && n.institute_id === activeInstituteId && matches(n),
+    (n) =>
+      (n.source === "institute" || (n.source as string) === "moderator") &&
+      n.institute_id === activeInstituteId &&
+      matches(n),
   );
   const activeInstitute = institutes.find((i) => i.id === activeInstituteId);
   const filteredInstitutes = institutes.filter(
@@ -243,9 +264,12 @@ export default function NoticesPage() {
     }
   };
 
-  const NoticeCard = ({ n }: { n: OfficialNotice }) => (
+  const NoticeCard = ({ n }: { n: NoticeRow }) => {
+    const isModerator = (n.source as string) === "moderator";
+    return (
     <article className="card fadein" style={{ marginBottom: 12 }}>
       <div className="row" style={{ flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+        {isModerator && <span className="chip chip-blue">মডারেটর</span>}
         <span className="chip chip-on">{catLabel(n.category)}</span>
         {n.important_date && (
           <span className="chip chip-amber">
@@ -260,9 +284,26 @@ export default function NoticesPage() {
       {n.key_fact && n.key_fact !== n.title && (
         <div className="muted small" style={{ marginTop: 4 }}>{n.title}</div>
       )}
+      {n.details && (
+        <p className="muted" style={{ margin: "8px 0 0", whiteSpace: "pre-wrap" }}>{n.details}</p>
+      )}
       <div className="small muted" style={{ marginTop: 8 }}>
-        সোর্স: {n.source === "institute" ? instituteName(n.institute_id) ?? "প্রতিষ্ঠান" : SOURCE_LABEL[n.source]}
-        {n.published_at && <> · প্রকাশ: {bnDate(n.published_at)}</>}
+        {isModerator ? (
+          <>
+            মডারেটর{n.contributor_name ? ` ${n.contributor_name}` : ""} প্রকাশ করেছেন
+            {n.institute_name ? ` · ${n.institute_name}` : ""}
+            {n.published_at && <> · {bnDate(n.published_at)}</>}
+            {" · "}
+            <a href={n.url} target="_blank" rel="noreferrer" style={{ color: "var(--teal)", fontWeight: 700 }}>
+              সোর্স লিংক
+            </a>
+          </>
+        ) : (
+          <>
+            সোর্স: {n.source === "institute" ? instituteName(n.institute_id) ?? "প্রতিষ্ঠান" : SOURCE_LABEL[n.source]}
+            {n.published_at && <> · প্রকাশ: {bnDate(n.published_at)}</>}
+          </>
+        )}
       </div>
       <div className="row" style={{ marginTop: 12, flexWrap: "wrap", gap: 8 }}>
         {n.important_date && (
@@ -270,9 +311,22 @@ export default function NoticesPage() {
             <Icon name="bell" size={16} /> রিমাইন্ডারে যোগ করো
           </button>
         )}
-        <a className="btn btn-ghost btn-sm" href={n.pdf_url ?? n.url} target="_blank" rel="noreferrer">
-          অফিসিয়াল নোটিশ <Icon name="chev" size={15} />
-        </a>
+        {isModerator ? (
+          <>
+            <a className="btn btn-ghost btn-sm" href={n.url} target="_blank" rel="noreferrer">
+              সোর্স লিংক <Icon name="chev" size={15} />
+            </a>
+            {n.pdf_url && (
+              <a className="btn btn-ghost btn-sm" href={n.pdf_url} target="_blank" rel="noreferrer">
+                সংযুক্তি / PDF <Icon name="download" size={15} />
+              </a>
+            )}
+          </>
+        ) : (
+          <a className="btn btn-ghost btn-sm" href={n.pdf_url ?? n.url} target="_blank" rel="noreferrer">
+            অফিসিয়াল নোটিশ <Icon name="chev" size={15} />
+          </a>
+        )}
         <button
           className="btn btn-ghost btn-sm"
           aria-label="বুকমার্ক"
@@ -286,7 +340,7 @@ export default function NoticesPage() {
           aria-label="শেয়ার"
           onClick={() =>
             void shareText(
-              "অফিসিয়াল নোটিশ",
+              isModerator ? "মডারেটরের নোটিশ" : "অফিসিয়াল নোটিশ",
               `${n.key_fact ?? n.title}${n.important_date ? `\nতারিখ: ${bnDate(n.important_date)}` : ""}`,
               n.pdf_url ?? n.url,
             )
@@ -296,7 +350,8 @@ export default function NoticesPage() {
         </button>
       </div>
     </article>
-  );
+    );
+  };
 
   return (
     <div>
@@ -313,6 +368,7 @@ export default function NoticesPage() {
         {(
           [
             ["official", "অফিসিয়াল নোটিশ"],
+            ["moderator", "মডারেটরদের নোটিশ"],
             ["institute", "আমার ইনস্টিটিউট"],
             ["student", "ছাত্রদের দেওয়া তথ্য"],
           ] as const
@@ -388,6 +444,28 @@ export default function NoticesPage() {
               icon="notice"
               title={configured ? "এখনো কোনো অফিসিয়াল নোটিশ সংগ্রহ হয়নি" : "সার্ভার সংযোগ চালু হলে নোটিশ আসবে"}
               sub="BTEB ও অধিদপ্তরের ওয়েবসাইট থেকে অটো-সংগ্রহ চালু হলেই এখানে মূল তথ্য ও তারিখসহ নোটিশ দেখা যাবে। ভুয়া নোটিশ আমরা দেখাই না।"
+            />
+          )}
+        </>
+      ) : tab === "moderator" ? (
+        <>
+          <div className="card" style={{ margin: "12px 0", borderColor: "#bfdbfe" }}>
+            <div className="row">
+              <span style={{ color: "#1d4ed8" }}><Icon name="shield" size={22} /></span>
+              <div className="small">
+                <b>মডারেটরদের প্রকাশ করা নোটিশ।</b> প্রতিটির সঙ্গে প্রকাশকারীর নাম ও
+                সোর্স লিংক দেওয়া থাকে — অটো-সংগ্রহ করা অফিসিয়াল নোটিশ থেকে এগুলো আলাদা।
+                সিদ্ধান্ত নেওয়ার আগে সোর্স লিংক যাচাই করো।
+              </div>
+            </div>
+          </div>
+          {moderatorNotices.length ? (
+            moderatorNotices.map((n) => <NoticeCard key={n.id} n={n} />)
+          ) : (
+            <Empty
+              icon="notice"
+              title="মডারেটররা এখনো কোনো নোটিশ প্রকাশ করেননি"
+              sub="মডারেটর নোটিশ প্রকাশ করলেই মূল তথ্য, তারিখ ও সোর্স লিংকসহ এখানে দেখা যাবে।"
             />
           )}
         </>

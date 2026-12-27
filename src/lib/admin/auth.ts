@@ -9,7 +9,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabase/server";
 
 export type AdminRole = "main" | "moderator";
-export type AdminPermission = "fee_orders" | "fee_directory" | "moderation";
+export type AdminPermission =
+  | "fee_orders" | "fee_directory" | "moderation" | "add_notices" | "add_info";
 export type AdminPermissions = Record<AdminPermission, boolean>;
 
 export type AdminAccount = {
@@ -44,6 +45,8 @@ export function normalizePermissions(p: unknown): AdminPermissions {
     fee_orders: o.fee_orders === true,
     fee_directory: o.fee_directory === true,
     moderation: o.moderation === true,
+    add_notices: o.add_notices === true,
+    add_info: o.add_info === true,
   };
 }
 
@@ -56,7 +59,7 @@ export function toPublicAdmin(a: AdminAccount): PublicAdmin {
     // Main admin implicitly holds every permission.
     permissions:
       a.role === "main"
-        ? { fee_orders: true, fee_directory: true, moderation: true }
+        ? { fee_orders: true, fee_directory: true, moderation: true, add_notices: true, add_info: true }
         : normalizePermissions(a.permissions),
   };
 }

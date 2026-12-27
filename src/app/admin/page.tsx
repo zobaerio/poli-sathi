@@ -11,7 +11,7 @@ import { INSTITUTES } from "@/lib/seed-data";
 import { Icon, IconBadge } from "@/components/icons";
 import { Empty, Field, Loading, Sheet, Toggle, toast } from "@/components/ui";
 
-type Permissions = { fee_orders: boolean; fee_directory: boolean; moderation: boolean };
+type Permissions = { fee_orders: boolean; fee_directory: boolean; moderation: boolean; add_notices: boolean; add_info: boolean };
 type Admin = { id: string; username: string; display_name: string | null; role: "main" | "moderator"; permissions: Permissions };
 
 /* Seed shapes are owned by another agent; normalize defensively. */
@@ -37,6 +37,8 @@ const PERM_LABELS: { key: keyof Permissions; label: string; sub: string }[] = [
   { key: "fee_orders", label: "ফি অর্ডার", sub: "অর্ডার দেখা, যাচাই, রসিদ আপলোড" },
   { key: "fee_directory", label: "ফি ডিরেক্টরি", sub: "ফি অনুমোদন, যোগ, সম্পাদনা" },
   { key: "moderation", label: "মডারেশন", sub: "ছাত্র তথ্য, রিপোর্ট, নোটিশ, প্রতিষ্ঠান" },
+  { key: "add_notices", label: "নোটিশ যোগ", sub: "মডারেটর হিসেবে নোটিশ প্রকাশ (সোর্স লিংক আবশ্যক)" },
+  { key: "add_info", label: "তথ্য যোগ", sub: "তথ্য ভান্ডারে তথ্য প্রকাশ (সোর্স লিংক আবশ্যক)" },
 ];
 
 export default function AdminPage() {
@@ -128,6 +130,8 @@ export default function AdminPage() {
     { key: "orders", label: "ফি অর্ডার", icon: "wallet", show: admin.permissions.fee_orders },
     { key: "directory", label: "ফি ডিরেক্টরি", icon: "book", show: admin.permissions.fee_directory },
     { key: "moderation", label: "মডারেশন", icon: "flag", show: admin.permissions.moderation },
+    { key: "add-notices", label: "নোটিশ যোগ", icon: "notice", show: admin.permissions.add_notices },
+    { key: "add-info", label: "তথ্য যোগ", icon: "book", show: admin.permissions.add_info },
     { key: "config", label: "সার্ভিস সেটিং", icon: "gear", show: isMain },
     { key: "moderators", label: "মডারেটর", icon: "users", show: isMain },
     { key: "activity", label: "অ্যাক্টিভিটি লগ", icon: "clock", show: isMain },
@@ -166,6 +170,8 @@ export default function AdminPage() {
         {activeTab === "orders" && <Orders />}
         {activeTab === "directory" && <Directory />}
         {activeTab === "moderation" && <Moderation />}
+        {activeTab === "add-notices" && <ModeratorNotices admin={admin} />}
+        {activeTab === "add-info" && <ModeratorInfo admin={admin} />}
         {activeTab === "config" && isMain && <ServiceConfig />}
         {activeTab === "moderators" && isMain && <Moderators />}
         {activeTab === "activity" && isMain && <ActivityLog />}
@@ -188,6 +194,8 @@ function Dashboard({ admin, go }: { admin: Admin; go: (t: string) => void }) {
     admin.permissions.fee_directory && { label: "যাচাই করা ফি এন্ট্রি", value: d.directory_verified ?? 0, icon: "shield", tab: "directory" },
     admin.permissions.moderation && { label: "ছাত্রদের দেওয়া তথ্য", value: d.student_info ?? 0, icon: "users", tab: "moderation" },
     admin.permissions.moderation && { label: "অনুমোদনের অপেক্ষায় বেসরকারি প্রতিষ্ঠান", value: d.private_institutes_pending ?? 0, icon: "building", tab: "moderation" },
+    admin.permissions.add_notices && { label: admin.role === "main" ? "মডারেটরদের নোটিশ" : "আমার প্রকাশ করা নোটিশ", value: d.moderator_notices ?? 0, icon: "notice", tab: "add-notices" },
+    admin.permissions.add_info && { label: admin.role === "main" ? "মডারেটরদের তথ্য" : "আমার প্রকাশ করা তথ্য", value: d.moderator_info ?? 0, icon: "book", tab: "add-info" },
   ].filter(Boolean) as { label: string; value: number; icon: string; tab: string }[];
 
   return (
@@ -913,7 +921,7 @@ function Moderators() {
   const [mods, setMods] = useState<Admin[]>([]);
   const [invites, setInvites] = useState<{ id: string; expires_at: string; permissions: Permissions }[]>([]);
   const [loading, setLoading] = useState(true);
-  const [invitePerms, setInvitePerms] = useState<Permissions>({ fee_orders: false, fee_directory: false, moderation: false });
+  const [invitePerms, setInvitePerms] = useState<Permissions>({ fee_orders: false, fee_directory: false, moderation: false, add_notices: false, add_info: false });
   const [inviteHours, setInviteHours] = useState("48");
   const [newCode, setNewCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1082,6 +1090,16 @@ const ACTION_LABELS: Record<string, string> = {
   moderation_notice_show: "নোটিশ দেখানো",
   moderation_institute_approve: "প্রতিষ্ঠান অনুমোদন",
   moderation_institute_unapprove: "প্রতিষ্ঠানের অনুমোদন তোলা",
+  moderator_notice_publish: "মডারেটর নোটিশ প্রকাশ",
+  moderator_notice_edit: "মডারেটর নোটিশ সম্পাদনা",
+  moderator_notice_hide: "মডারেটর নোটিশ লুকানো",
+  moderator_notice_show: "মডারেটর নোটিশ দেখানো",
+  moderator_notice_delete: "মডারেটর নোটিশ মুছে ফেলা",
+  moderator_info_publish: "মডারেটর তথ্য প্রকাশ",
+  moderator_info_edit: "মডারেটর তথ্য সম্পাদনা",
+  moderator_info_hide: "মডারেটর তথ্য লুকানো",
+  moderator_info_show: "মডারেটর তথ্য দেখানো",
+  moderator_info_delete: "মডারেটর তথ্য মুছে ফেলা",
 };
 
 function ActivityLog() {
@@ -1113,6 +1131,369 @@ function ActivityLog() {
           )}
         </div>
       ))}
+    </div>
+  );
+}
+
+// ------------------------------------------------- Moderator notices (add_notices)
+const NOTICE_CATS = [
+  { key: "form_fillup", label: "ফর্ম ফিলাপ" },
+  { key: "registration", label: "রেজিস্ট্রেশন" },
+  { key: "exam", label: "পরীক্ষা" },
+  { key: "result", label: "রেজাল্ট" },
+  { key: "admission", label: "ভর্তি" },
+  { key: "scholarship", label: "উপবৃত্তি" },
+  { key: "other", label: "অন্যান্য" },
+];
+type ModNotice = {
+  id: string; title: string; key_fact: string | null; details: string | null;
+  category: string; important_date: string | null; institute_id: string | null;
+  institute_name: string | null; url: string; pdf_url: string | null;
+  contributor_id: string | null; contributor_name: string | null;
+  hidden: boolean; created_at: string;
+};
+const emptyNoticeForm = {
+  title: "", key_fact: "", details: "", category: "other", important_date: "",
+  institute_id: "", institute_name: "", source_url: "", attachment_url: "",
+};
+
+function ModeratorNotices({ admin }: { admin: Admin }) {
+  const [items, setItems] = useState<ModNotice[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState(emptyNoticeForm);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const isMain = admin.role === "main";
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const j = await api<{ items: ModNotice[] }>("content/notices");
+      setItems(j.items);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "লোড করা গেল না");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const submit = async () => {
+    if (form.title.trim().length < 5) return toast("নোটিশের শিরোনাম আরেকটু বড় করে লিখো");
+    if (!form.key_fact.trim() && !form.details.trim()) return toast("মূল তথ্য বা বিস্তারিত — অন্তত একটি লিখো");
+    if (!/^https?:\/\/.+\..+/.test(form.source_url.trim()))
+      return toast("সোর্স লিংক আবশ্যক — অফিসিয়াল নোটিশ/পেজের লিংক দাও");
+    setBusy(true);
+    try {
+      const payload = {
+        ...form,
+        institute_id: form.institute_id || null,
+        important_date: form.important_date || null,
+      };
+      if (editing) {
+        await api(`content/notices/${editing}`, { method: "PATCH", body: JSON.stringify(payload) });
+        toast("নোটিশ আপডেট হয়েছে");
+      } else {
+        const j = await api<{ notified: number }>("content/notices", {
+          method: "POST", body: JSON.stringify(payload),
+        });
+        toast(j.notified > 0
+          ? `নোটিশ প্রকাশ হয়েছে — ${bnNum(j.notified)} জন ছাত্রকে জানানো হয়েছে`
+          : "নোটিশ প্রকাশ হয়েছে");
+      }
+      setForm(emptyNoticeForm);
+      setEditing(null);
+      load();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "হলো না");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startEdit = (n: ModNotice) => {
+    setEditing(n.id);
+    setForm({
+      title: n.title, key_fact: n.key_fact ?? "", details: n.details ?? "",
+      category: n.category, important_date: n.important_date ?? "",
+      institute_id: n.institute_id ?? "", institute_name: n.institute_name ?? "",
+      source_url: n.url, attachment_url: n.pdf_url ?? "",
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const act = async (fn: () => Promise<unknown>, msg: string) => {
+    setBusy(true);
+    try { await fn(); toast(msg); load(); }
+    catch (e) { toast(e instanceof Error ? e.message : "হলো না"); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div>
+      <div className="card">
+        <div style={{ fontWeight: 800, fontSize: 17 }}>
+          {editing ? "নোটিশ সম্পাদনা করো" : "নতুন নোটিশ প্রকাশ করো"}
+        </div>
+        <div className="small muted" style={{ margin: "4px 0 14px" }}>
+          নোটিশটি ছাত্রদের কাছে <b>মডারেটর</b> ব্যাজ ও তোমার নামসহ আলাদা “মডারেটরদের নোটিশ”
+          অংশে দেখা যাবে — অটো-সংগ্রহ করা অফিসিয়াল নোটিশের সঙ্গে মেশানো হবে না।
+          সোর্স লিংক ছাড়া নোটিশ প্রকাশ করা যাবে না।
+        </div>
+        <Field label="শিরোনাম">
+          <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })}
+            placeholder="যেমন: ৩য় সেমিস্টারের ফরম পূরণের বিজ্ঞপ্তি" />
+        </Field>
+        <Field label="মূল তথ্য (ছাত্ররা সবার আগে এটাই দেখবে)">
+          <textarea rows={2} value={form.key_fact}
+            onChange={(e) => setForm({ ...form, key_fact: e.target.value })}
+            placeholder="যেমন: ফরম পূরণের শেষ তারিখ ৩০ ডিসেম্বর, ফি ১,২০০ টাকা" />
+        </Field>
+        <Field label="বিস্তারিত (থাকলে)">
+          <textarea rows={3} value={form.details}
+            onChange={(e) => setForm({ ...form, details: e.target.value })}
+            placeholder="কী, কাদের জন্য, কোথায় জমা দিতে হবে — সংক্ষেপে" />
+        </Field>
+        <div className="grid2">
+          <Field label="ধরন">
+            <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+              {NOTICE_CATS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+            </select>
+          </Field>
+          <Field label="গুরুত্বপূর্ণ তারিখ (থাকলে)">
+            <input type="date" value={form.important_date}
+              onChange={(e) => setForm({ ...form, important_date: e.target.value })} />
+          </Field>
+        </div>
+        <Field label="প্রতিষ্ঠান (বেছে নিলে ওই প্রতিষ্ঠানের ছাত্রদের জানানো হবে)">
+          <select value={form.institute_id}
+            onChange={(e) => setForm({ ...form, institute_id: e.target.value })}>
+            <option value="">সব প্রতিষ্ঠান / নির্দিষ্ট নয়</option>
+            {INST_OPTS.map((i) => (
+              <option key={i.id} value={i.id}>{i.name}{i.district ? ` (${i.district})` : ""}</option>
+            ))}
+          </select>
+        </Field>
+        {!form.institute_id && (
+          <Field label="প্রতিষ্ঠানের নাম লিখে দাও (তালিকায় না থাকলে)">
+            <input value={form.institute_name}
+              onChange={(e) => setForm({ ...form, institute_name: e.target.value })}
+              placeholder="খালি রাখলে সবার জন্য" />
+          </Field>
+        )}
+        <Field label="সোর্স লিংক (আবশ্যক)">
+          <input value={form.source_url} inputMode="url" placeholder="https://…"
+            onChange={(e) => setForm({ ...form, source_url: e.target.value })} />
+        </Field>
+        <Field label="সংযুক্তি / PDF লিংক (থাকলে)">
+          <input value={form.attachment_url} inputMode="url" placeholder="https://…"
+            onChange={(e) => setForm({ ...form, attachment_url: e.target.value })} />
+        </Field>
+        <button className="btn" style={{ width: "100%" }} onClick={submit} disabled={busy}>
+          {busy ? "অপেক্ষা করো…" : editing ? "আপডেট সেভ করো" : "নোটিশ প্রকাশ করো"}
+        </button>
+        {editing && (
+          <button className="btn btn-ghost" style={{ width: "100%", marginTop: 8 }} disabled={busy}
+            onClick={() => { setEditing(null); setForm(emptyNoticeForm); }}>
+            সম্পাদনা বাতিল করো
+          </button>
+        )}
+      </div>
+
+      <h2 className="section-title">
+        {isMain ? "সব মডারেটর নোটিশ" : "আমার নোটিশ"} ({bnNum(items.length)})
+      </h2>
+      {loading ? <Loading /> : items.length === 0 ? (
+        <Empty icon="notice" title="এখনো কোনো নোটিশ প্রকাশ হয়নি"
+          sub="উপরে ফর্ম পূরণ করে প্রথম নোটিশটি প্রকাশ করো।" />
+      ) : (
+        <div style={{ display: "grid", gap: 10 }}>
+          {items.map((n) => (
+            <div key={n.id} className="card">
+              <div className="row" style={{ flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                <span className="chip chip-blue">মডারেটর</span>
+                <span className="chip">{NOTICE_CATS.find((c) => c.key === n.category)?.label ?? "অন্যান্য"}</span>
+                {n.hidden && <span className="chip chip-red">লুকানো আছে</span>}
+                {n.important_date && <span className="chip chip-amber">{bnDate(n.important_date)}</span>}
+              </div>
+              <b>{n.key_fact ?? n.title}</b>
+              {n.key_fact && n.key_fact !== n.title && <div className="small muted">{n.title}</div>}
+              <div className="small muted" style={{ marginTop: 4 }}>
+                {n.institute_name ? `${n.institute_name} · ` : ""}
+                প্রকাশ করেছেন: {n.contributor_name ?? "মডারেটর"} · {bnDate(n.created_at)} ·{" "}
+                <a href={n.url} target="_blank" rel="noreferrer" style={{ color: "var(--teal)", fontWeight: 700 }}>সোর্স</a>
+              </div>
+              <div className="spread" style={{ marginTop: 12, gap: 8, flexWrap: "wrap" }}>
+                <div className="row" style={{ gap: 8 }}>
+                  <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => startEdit(n)}>
+                    <Icon name="edit" size={15} /> সম্পাদনা
+                  </button>
+                  <button className="btn btn-ghost btn-sm" disabled={busy}
+                    onClick={() => { if (confirm("এই নোটিশটি মুছে ফেলবে?")) act(() => api(`content/notices/${n.id}`, { method: "DELETE" }), "নোটিশ মুছে ফেলা হয়েছে"); }}>
+                    <Icon name="trash" size={15} /> মুছো
+                  </button>
+                </div>
+                <Toggle on={!n.hidden} label="নোটিশ দেখাও/লুকাও"
+                  onChange={(v) => act(
+                    () => api(`content/notices/${n.id}/hide`, { method: "POST", body: JSON.stringify({ hidden: !v }) }),
+                    v ? "নোটিশ দেখানো হচ্ছে" : "নোটিশ লুকানো হয়েছে",
+                  )} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ----------------------------------------------------- Moderator info (add_info)
+const INFO_CATS = ["ভর্তি", "ফি", "পরীক্ষা", "রেজাল্ট", "উপবৃত্তি", "সাধারণ"];
+type ModInfo = {
+  id: string; title: string; category: string; body: string; source_url: string;
+  contributor_id: string | null; contributor_name: string | null;
+  hidden: boolean; created_at: string;
+};
+const emptyInfoForm = { title: "", category: "সাধারণ", body: "", source_url: "" };
+
+function ModeratorInfo({ admin }: { admin: Admin }) {
+  const [items, setItems] = useState<ModInfo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState(emptyInfoForm);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const isMain = admin.role === "main";
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const j = await api<{ items: ModInfo[] }>("content/info");
+      setItems(j.items);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "লোড করা গেল না");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const submit = async () => {
+    if (form.title.trim().length < 5) return toast("তথ্যের শিরোনাম আরেকটু বড় করে লিখো");
+    if (form.body.trim().length < 10) return toast("বিস্তারিত লিখো");
+    if (!/^https?:\/\/.+\..+/.test(form.source_url.trim()))
+      return toast("সোর্স লিংক আবশ্যক — সঠিক লিংক দাও");
+    setBusy(true);
+    try {
+      if (editing) {
+        await api(`content/info/${editing}`, { method: "PATCH", body: JSON.stringify(form) });
+        toast("তথ্য আপডেট হয়েছে");
+      } else {
+        await api("content/info", { method: "POST", body: JSON.stringify(form) });
+        toast("তথ্য প্রকাশ হয়েছে — তথ্য ভান্ডারে দেখা যাবে");
+      }
+      setForm(emptyInfoForm);
+      setEditing(null);
+      load();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "হলো না");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const act = async (fn: () => Promise<unknown>, msg: string) => {
+    setBusy(true);
+    try { await fn(); toast(msg); load(); }
+    catch (e) { toast(e instanceof Error ? e.message : "হলো না"); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div>
+      <div className="card">
+        <div style={{ fontWeight: 800, fontSize: 17 }}>
+          {editing ? "তথ্য সম্পাদনা করো" : "নতুন তথ্য প্রকাশ করো"}
+        </div>
+        <div className="small muted" style={{ margin: "4px 0 14px" }}>
+          তথ্যটি তথ্য ভান্ডারের <b>মডারেটরদের তথ্য</b> অংশে তোমার নাম ও সোর্স লিংকসহ
+          দেখা যাবে। সোর্স লিংক ছাড়া তথ্য প্রকাশ করা যাবে না।
+        </div>
+        <Field label="শিরোনাম">
+          <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })}
+            placeholder="যেমন: উপবৃত্তির আবেদনের নিয়ম" />
+        </Field>
+        <Field label="ধরন">
+          <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+            {INFO_CATS.map((c) => <option key={c} value={c}>{c}</option>)}
+            {!INFO_CATS.includes(form.category) && <option value={form.category}>{form.category}</option>}
+          </select>
+        </Field>
+        <Field label="বিস্তারিত">
+          <textarea rows={5} value={form.body}
+            onChange={(e) => setForm({ ...form, body: e.target.value })}
+            placeholder="ছাত্রদের কাজে লাগবে এমনভাবে সহজ বাংলায় লিখো" />
+        </Field>
+        <Field label="সোর্স লিংক (আবশ্যক)">
+          <input value={form.source_url} inputMode="url" placeholder="https://…"
+            onChange={(e) => setForm({ ...form, source_url: e.target.value })} />
+        </Field>
+        <button className="btn" style={{ width: "100%" }} onClick={submit} disabled={busy}>
+          {busy ? "অপেক্ষা করো…" : editing ? "আপডেট সেভ করো" : "তথ্য প্রকাশ করো"}
+        </button>
+        {editing && (
+          <button className="btn btn-ghost" style={{ width: "100%", marginTop: 8 }} disabled={busy}
+            onClick={() => { setEditing(null); setForm(emptyInfoForm); }}>
+            সম্পাদনা বাতিল করো
+          </button>
+        )}
+      </div>
+
+      <h2 className="section-title">
+        {isMain ? "সব মডারেটর তথ্য" : "আমার তথ্য"} ({bnNum(items.length)})
+      </h2>
+      {loading ? <Loading /> : items.length === 0 ? (
+        <Empty icon="book" title="এখনো কোনো তথ্য প্রকাশ হয়নি"
+          sub="উপরে ফর্ম পূরণ করে প্রথম তথ্যটি প্রকাশ করো।" />
+      ) : (
+        <div style={{ display: "grid", gap: 10 }}>
+          {items.map((it) => (
+            <div key={it.id} className="card">
+              <div className="row" style={{ flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                <span className="chip chip-blue">মডারেটর</span>
+                <span className="chip">{it.category}</span>
+                {it.hidden && <span className="chip chip-red">লুকানো আছে</span>}
+              </div>
+              <b>{it.title}</b>
+              <p className="small muted" style={{ margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{it.body}</p>
+              <div className="small muted" style={{ marginTop: 6 }}>
+                দিয়েছেন: {it.contributor_name ?? "মডারেটর"} · {bnDate(it.created_at)} ·{" "}
+                <a href={it.source_url} target="_blank" rel="noreferrer" style={{ color: "var(--teal)", fontWeight: 700 }}>সোর্স</a>
+              </div>
+              <div className="spread" style={{ marginTop: 12, gap: 8, flexWrap: "wrap" }}>
+                <div className="row" style={{ gap: 8 }}>
+                  <button className="btn btn-ghost btn-sm" disabled={busy}
+                    onClick={() => {
+                      setEditing(it.id);
+                      setForm({ title: it.title, category: it.category, body: it.body, source_url: it.source_url });
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}>
+                    <Icon name="edit" size={15} /> সম্পাদনা
+                  </button>
+                  <button className="btn btn-ghost btn-sm" disabled={busy}
+                    onClick={() => { if (confirm("এই তথ্যটি মুছে ফেলবে?")) act(() => api(`content/info/${it.id}`, { method: "DELETE" }), "তথ্য মুছে ফেলা হয়েছে"); }}>
+                    <Icon name="trash" size={15} /> মুছো
+                  </button>
+                </div>
+                <Toggle on={!it.hidden} label="তথ্য দেখাও/লুকাও"
+                  onChange={(v) => act(
+                    () => api(`content/info/${it.id}/hide`, { method: "POST", body: JSON.stringify({ hidden: !v }) }),
+                    v ? "তথ্য দেখানো হচ্ছে" : "তথ্য লুকানো হয়েছে",
+                  )} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

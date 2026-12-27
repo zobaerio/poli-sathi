@@ -3,7 +3,7 @@
 // Moderators can never reach config (payment numbers), moderators, invites,
 // activity or income: those routes require role "main".
 import { NextResponse, type NextRequest } from "next/server";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   clearLoginFailures, clearSessionCookie, createSession, hashPassword,
@@ -103,7 +103,7 @@ async function handleSetup(req: NextRequest) {
   const { data, error } = await insertFlex(db, "admin_accounts", {
     username, display_name: displayName, password_hash: hashPassword(password),
     role: "main",
-    permissions: { fee_orders: true, fee_directory: true, moderation: true },
+    permissions: { fee_orders: true, fee_directory: true, moderation: true, add_notices: true, add_info: true },
   }, ["display_name"]);
   if (error || !data) return jsonError("অ্যাকাউন্ট তৈরি করা গেল না। আবার চেষ্টা করো।", 500);
   const admin = data as AdminAccount;
@@ -204,6 +204,16 @@ async function dashboard(db: SupabaseClient, admin: AdminAccount) {
     out.private_institutes_pending = await count("institutes", (q) =>
       q.eq("type", "private").eq("approved", false));
   }
+  if (perms.add_notices) {
+    out.moderator_notices = await count("official_notices", (q) => {
+      q = q.eq("source", "moderator");
+      return admin.role === "main" ? q : q.eq("contributor_id", admin.id);
+    });
+  }
+  if (perms.add_info) {
+    out.moderator_info = await count("moderator_info", (q) =>
+      admin.role === "main" ? q : q.eq("contributor_id", admin.id));
+  }
   if (admin.role === "main") out.income = await incomeSummary(db);
   return NextResponse.json(out);
 }
@@ -267,6 +277,8 @@ async function dispatch(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
     if (route.startsWith("orders")) return "fee_orders";
     if (route.startsWith("directory")) return "fee_directory";
     if (route.startsWith("moderation")) return "moderation";
+    if (route.startsWith("content/notices")) return "add_notices";
+    if (route.startsWith("content/info")) return "add_info";
     if (["config", "moderators", "activity", "income"].some((p) => route.startsWith(p)))
       return "main";
     return undefined; // me, dashboard
@@ -593,6 +605,214 @@ async function dispatch(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
     if (error) return jsonError("অনুমোদনের অবস্থা বদলানো গেল না।", 500);
     await log(approved ? "moderation_institute_approve" : "moderation_institute_unapprove", { id: seg[2] });
     return NextResponse.json({ ok: true, approved });
+  }
+
+  // ---- Moderator content: notices (add_notices) + info (add_info) ----
+  // Permission is enforced by permFor() above; ownership is enforced here:
+  // a moderator can edit/hide/delete only their own entries, the main admin
+  // can manage every moderator entry. Auto-synced official notices are never
+  // touched here (source must be 'moderator').
+  const NOTICE_CATEGORIES = ["form_fillup", "registration", "exam", "result", "admission", "scholarship", "other"];
+  const validUrl = (v: string): boolean => {
+    try {
+      const u = new URL(v);
+      return u.protocol === "http:" || u.protocol === "https:";
+    } catch {
+      return false;
+    }
+  };
+  const validDate = (v: string): boolean =>
+    /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
+  const contributorName = admin.display_name || admin.username;
+  const ownsOrMain = (row: Record<string, unknown>): boolean =>
+    admin.role === "main" || row.contributor_id === admin.id;
+
+  /** Validate + normalize a moderator-notice payload (create or full edit). */
+  const noticePayload = async (
+    b: Record<string, unknown>,
+  ): Promise<{ row: Record<string, unknown> } | { error: string }> => {
+    const title = str(b.title, 300);
+    const keyFact = str(b.key_fact, 500);
+    const details = str(b.details, 5000);
+    const category = str(b.category, 40) || "other";
+    const sourceUrl = str(b.source_url, 1000);
+    const attachmentUrl = str(b.attachment_url, 1000);
+    const importantDate = str(b.important_date, 10);
+    const instituteId = str(b.institute_id, 60);
+    let instituteName = str(b.institute_name, 200);
+    if (title.length < 5) return { error: "নোটিশের শিরোনাম আরেকটু বড় করে লিখো।" };
+    if (!keyFact && !details) return { error: "মূল তথ্য বা বিস্তারিত — অন্তত একটি লিখো।" };
+    if (!NOTICE_CATEGORIES.includes(category)) return { error: "নোটিশের ধরন ঠিক নয়।" };
+    if (!validUrl(sourceUrl)) return { error: "সোর্স লিংক আবশ্যক — অফিসিয়াল নোটিশ/পেজের সঠিক লিংক (https://…) দাও।" };
+    if (attachmentUrl && !validUrl(attachmentUrl)) return { error: "সংযুক্তির লিংকটি ঠিক নয় (https://… দাও)।" };
+    if (importantDate && !validDate(importantDate)) return { error: "গুরুত্বপূর্ণ তারিখটি ঠিক নয়।" };
+    if (instituteId) {
+      if (!isUuid(instituteId)) return { error: "প্রতিষ্ঠান ঠিকমতো বেছে নাও, অথবা নাম লিখে দাও।" };
+      const { data: inst } = await db.from("institutes").select("id,name_bn").eq("id", instituteId).maybeSingle();
+      if (!inst) return { error: "বেছে নেওয়া প্রতিষ্ঠানটি পাওয়া গেল না — নাম লিখে দাও।" };
+      if (!instituteName) instituteName = String(inst.name_bn ?? "");
+    }
+    return {
+      row: {
+        title,
+        key_fact: keyFact || null,
+        details: details || null,
+        category,
+        important_date: importantDate || null,
+        institute_id: instituteId || null,
+        institute_name: instituteName || null,
+        url: sourceUrl,
+        pdf_url: attachmentUrl || null,
+      },
+    };
+  };
+
+  /**
+   * In-app notification (same path as the official sync: notifications table,
+   * kind 'notice') for students of the notice's institute and students who
+   * follow that institute. Best-effort; never blocks publishing.
+   */
+  const notifyInstituteStudents = async (notice: Record<string, unknown>): Promise<number> => {
+    const instituteId = notice.institute_id as string | null;
+    if (!instituteId) return 0;
+    try {
+      const [profilesRes, followsRes] = await Promise.all([
+        db.from("profiles").select("id").eq("institute_id", instituteId).limit(500),
+        db.from("notice_follows").select("user_id").eq("follow_key", `institute:${instituteId}`).limit(500),
+      ]);
+      const userIds = new Set<string>();
+      for (const r of (profilesRes.data ?? []) as Record<string, unknown>[]) userIds.add(r.id as string);
+      for (const r of (followsRes.data ?? []) as Record<string, unknown>[]) userIds.add(r.user_id as string);
+      if (!userIds.size) return 0;
+      const bodyText = String(notice.key_fact || notice.title || "").slice(0, 200);
+      const notes = [...userIds].slice(0, 500).map((user_id) => ({
+        user_id, kind: "notice", title: "নতুন নোটিশ (মডারেটর)", body: bodyText, link: "/notices",
+      }));
+      const { error } = await db.from("notifications").insert(notes);
+      return error ? 0 : notes.length;
+    } catch {
+      return 0;
+    }
+  };
+
+  if (route === "content/notices" && method === "GET") {
+    let query = db.from("official_notices").select("*").eq("source", "moderator")
+      .order("created_at", { ascending: false }).limit(300);
+    if (admin.role !== "main") query = query.eq("contributor_id", admin.id);
+    const { data, error } = await query;
+    if (error) return jsonError("নোটিশ লোড করা গেল না।", 500);
+    return NextResponse.json({ items: data ?? [] });
+  }
+  if (route === "content/notices" && method === "POST") {
+    const parsed = await noticePayload(await body(req));
+    if ("error" in parsed) return jsonError(parsed.error);
+    const { data, error } = await db.from("official_notices").insert({
+      ...parsed.row,
+      source: "moderator",
+      contributor_id: admin.id,
+      contributor_name: contributorName,
+      dedupe_key: `moderator:${randomUUID()}`,
+      published_at: new Date().toISOString(),
+      hidden: false,
+    }).select("*").single();
+    if (error || !data) return jsonError("নোটিশ প্রকাশ করা গেল না। আবার চেষ্টা করো।", 500);
+    const notified = await notifyInstituteStudents(data as Record<string, unknown>);
+    await log("moderator_notice_publish", { id: data.id, title: data.title, institute_name: data.institute_name, notified });
+    return NextResponse.json({ notice: data, notified });
+  }
+  if (seg[0] === "content" && seg[1] === "notices" && seg[2] && isUuid(seg[2])) {
+    const id = seg[2];
+    const { data: existing } = await db.from("official_notices").select("*").eq("id", id).maybeSingle();
+    if (!existing || existing.source !== "moderator") return jsonError("নোটিশ পাওয়া গেল না।", 404);
+    if (!ownsOrMain(existing as Record<string, unknown>))
+      return jsonError("এই নোটিশটি অন্য মডারেটরের — শুধু নিজের নোটিশ বদলানো/মোছা যাবে।", 403);
+    if (seg.length === 3 && method === "PATCH") {
+      const parsed = await noticePayload(await body(req));
+      if ("error" in parsed) return jsonError(parsed.error);
+      const { data, error } = await db.from("official_notices")
+        .update({ ...parsed.row, updated_at: new Date().toISOString() })
+        .eq("id", id).select("*").single();
+      if (error || !data) return jsonError("নোটিশ সেভ করা গেল না।", 500);
+      await log("moderator_notice_edit", { id, title: data.title });
+      return NextResponse.json({ notice: data });
+    }
+    if (seg[3] === "hide" && method === "POST") {
+      const b = await body(req);
+      const hidden = b.hidden !== false;
+      const { error } = await db.from("official_notices").update({ hidden }).eq("id", id);
+      if (error) return jsonError("নোটিশের অবস্থা বদলানো গেল না।", 500);
+      await log(hidden ? "moderator_notice_hide" : "moderator_notice_show", { id, title: existing.title });
+      return NextResponse.json({ ok: true, hidden });
+    }
+    if (seg.length === 3 && method === "DELETE") {
+      const { error } = await db.from("official_notices").delete().eq("id", id);
+      if (error) return jsonError("নোটিশ মুছে ফেলা গেল না।", 500);
+      await log("moderator_notice_delete", { id, title: existing.title });
+      return NextResponse.json({ ok: true });
+    }
+  }
+
+  const infoPayload = (
+    b: Record<string, unknown>,
+  ): { row: Record<string, unknown> } | { error: string } => {
+    const title = str(b.title, 200);
+    const category = str(b.category, 60) || "সাধারণ";
+    const bodyText = str(b.body, 5000);
+    const sourceUrl = str(b.source_url, 1000);
+    if (title.length < 5) return { error: "তথ্যের শিরোনাম আরেকটু বড় করে লিখো।" };
+    if (bodyText.length < 10) return { error: "বিস্তারিত লিখো।" };
+    if (!validUrl(sourceUrl)) return { error: "সোর্স লিংক আবশ্যক — সঠিক লিংক (https://…) দাও।" };
+    return { row: { title, category, body: bodyText, source_url: sourceUrl } };
+  };
+
+  if (route === "content/info" && method === "GET") {
+    let query = db.from("moderator_info").select("*")
+      .order("created_at", { ascending: false }).limit(300);
+    if (admin.role !== "main") query = query.eq("contributor_id", admin.id);
+    const { data, error } = await query;
+    if (error) return jsonError("তথ্য লোড করা গেল না।", 500);
+    return NextResponse.json({ items: data ?? [] });
+  }
+  if (route === "content/info" && method === "POST") {
+    const parsed = infoPayload(await body(req));
+    if ("error" in parsed) return jsonError(parsed.error);
+    const { data, error } = await db.from("moderator_info").insert({
+      ...parsed.row, contributor_id: admin.id, contributor_name: contributorName, hidden: false,
+    }).select("*").single();
+    if (error || !data) return jsonError("তথ্য প্রকাশ করা গেল না। আবার চেষ্টা করো।", 500);
+    await log("moderator_info_publish", { id: data.id, title: data.title, category: data.category });
+    return NextResponse.json({ info: data });
+  }
+  if (seg[0] === "content" && seg[1] === "info" && seg[2] && isUuid(seg[2])) {
+    const id = seg[2];
+    const { data: existing } = await db.from("moderator_info").select("*").eq("id", id).maybeSingle();
+    if (!existing) return jsonError("তথ্য পাওয়া গেল না।", 404);
+    if (!ownsOrMain(existing as Record<string, unknown>))
+      return jsonError("এই তথ্যটি অন্য মডারেটরের — শুধু নিজের তথ্য বদলানো/মোছা যাবে।", 403);
+    if (seg.length === 3 && method === "PATCH") {
+      const parsed = infoPayload(await body(req));
+      if ("error" in parsed) return jsonError(parsed.error);
+      const { data, error } = await db.from("moderator_info")
+        .update({ ...parsed.row, updated_at: new Date().toISOString() })
+        .eq("id", id).select("*").single();
+      if (error || !data) return jsonError("তথ্য সেভ করা গেল না।", 500);
+      await log("moderator_info_edit", { id, title: data.title });
+      return NextResponse.json({ info: data });
+    }
+    if (seg[3] === "hide" && method === "POST") {
+      const b = await body(req);
+      const hidden = b.hidden !== false;
+      const { error } = await db.from("moderator_info").update({ hidden }).eq("id", id);
+      if (error) return jsonError("তথ্যের অবস্থা বদলানো গেল না।", 500);
+      await log(hidden ? "moderator_info_hide" : "moderator_info_show", { id, title: existing.title });
+      return NextResponse.json({ ok: true, hidden });
+    }
+    if (seg.length === 3 && method === "DELETE") {
+      const { error } = await db.from("moderator_info").delete().eq("id", id);
+      if (error) return jsonError("তথ্য মুছে ফেলা গেল না।", 500);
+      await log("moderator_info_delete", { id, title: existing.title });
+      return NextResponse.json({ ok: true });
+    }
   }
 
   // ---- Moderators & invites (main only) ----

@@ -15,7 +15,7 @@ import {
 } from "@/lib/seed-data";
 import { useAuth } from "@/lib/auth";
 import { supabaseBrowser } from "@/lib/supabase/client";
-import { bnNum } from "@/lib/bangla";
+import { bnDate, bnNum } from "@/lib/bangla";
 import { Icon, IconBadge } from "@/components/icons";
 import { Empty, toast } from "@/components/ui";
 
@@ -35,17 +35,29 @@ const lsSet = (key: string, value: unknown) => {
   }
 };
 
+// Moderator-added info (migration 0006, table moderator_info).
+type ModeratorInfo = {
+  id: string; title: string; category: string; body: string; source_url: string;
+  contributor_name: string | null; created_at: string;
+};
+
 export default function InfoPage() {
   const { userId } = useAuth();
   const [search, setSearch] = useState("");
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [bookmarks, setBookmarks] = useState<string[]>([]);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
+  const [modInfo, setModInfo] = useState<ModeratorInfo[]>([]);
 
   useEffect(() => {
     setBookmarks(lsGet<string[]>("ps-info-bookmarks", []));
     setChecked(lsGet<Record<string, boolean>>("ps-checklists", {}));
     const sb = supabaseBrowser();
+    if (sb) {
+      sb.from("moderator_info").select("*").eq("hidden", false)
+        .order("created_at", { ascending: false }).limit(100)
+        .then(({ data }) => setModInfo((data ?? []) as ModeratorInfo[]));
+    }
     if (sb && userId) {
       sb.from("info_bookmarks").select("topic_slug").eq("user_id", userId).then(({ data }) => {
         if (data?.length) setBookmarks(data.map((r) => r.topic_slug as string));
@@ -86,6 +98,11 @@ export default function InfoPage() {
     (g) => !q || `${g.term_bn} ${g.meaning_bn}`.toLowerCase().includes(q),
   );
   const bookmarkedTopics = INFO_TOPICS.filter((t) => bookmarks.includes(t.slug));
+  const moderatorInfo = modInfo.filter(
+    (m) =>
+      !q ||
+      `${m.title} ${m.category} ${m.body} ${m.contributor_name ?? ""}`.toLowerCase().includes(q),
+  );
 
   const toggleCheck = async (checklistKey: string, itemKey: string) => {
     const key = `${checklistKey}:${itemKey}`;
@@ -178,6 +195,48 @@ export default function InfoPage() {
         <div style={{ marginTop: 16 }}>
           <Empty icon="search" title="কিছু পাওয়া গেল না" sub="অন্য শব্দ দিয়ে খুঁজে দেখো।" />
         </div>
+      )}
+
+      {moderatorInfo.length > 0 && (
+        <section>
+          <h2 className="section-title">
+            মডারেটরদের তথ্য <span className="chip">{bnNum(moderatorInfo.length)}টি</span>
+          </h2>
+          <div className="small muted" style={{ marginBottom: 10 }}>
+            মডারেটরদের প্রকাশ করা তথ্য — প্রতিটির সঙ্গে প্রকাশকারীর নাম ও সোর্স লিংক
+            দেওয়া থাকে। সিদ্ধান্ত নেওয়ার আগে সোর্স যাচাই করো।
+          </div>
+          {moderatorInfo.map((m) => (
+            <article key={m.id} className="card fadein" style={{ marginBottom: 12 }}>
+              <div className="row" style={{ flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                <span className="chip chip-blue">মডারেটর</span>
+                <span className="chip">{m.category}</span>
+              </div>
+              <div style={{ fontWeight: 700, fontSize: 16.5 }}>{m.title}</div>
+              <p className="muted" style={{ margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{m.body}</p>
+              <div className="small muted" style={{ marginTop: 8 }}>
+                দিয়েছেন: {m.contributor_name || "মডারেটর"} · {bnDate(m.created_at)}
+              </div>
+              <div className="row" style={{ marginTop: 12, flexWrap: "wrap", gap: 8 }}>
+                <a className="btn btn-ghost btn-sm" href={m.source_url} target="_blank" rel="noreferrer">
+                  সোর্স লিংক <Icon name="chev" size={15} />
+                </a>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(`${m.title}
+${m.source_url}`)
+                      .then(() => toast("কপি হয়ে গেছে"))
+                      .catch(() => toast("কপি করা গেল না"));
+                  }}
+                >
+                  <Icon name="share" size={16} /> শেয়ার
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
       )}
 
       <h2 className="section-title">ডিপার্টমেন্ট পরিচিতি</h2>

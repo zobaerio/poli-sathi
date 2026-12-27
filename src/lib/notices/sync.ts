@@ -90,12 +90,13 @@ export function absUrl(href: string, base: string): string | null {
 export async function fetchHtml(
   url: string,
   timeoutMs = 20000,
+  accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 ): Promise<{ html: string; finalUrl: string; status: number }> {
   const res = await fetch(url, {
     headers: {
       "user-agent": NOTICE_UA,
-      accept: "text/html,application/xhtml+xml",
-      "accept-language": "bn,en;q=0.8",
+      accept,
+      "accept-language": "bn-BD,bn;q=0.9,en;q=0.8",
     },
     redirect: "follow",
     signal: AbortSignal.timeout(timeoutMs),
@@ -103,6 +104,180 @@ export async function fetchHtml(
   });
   const html = await res.text();
   return { html, finalUrl: res.url || url, status: res.status };
+}
+
+/**
+ * URL variants worth one polite try each when the registered form fails:
+ * https<->http and www<->non-www. Registered URL always first.
+ */
+export function urlVariants(raw: string): string[] {
+  const out: string[] = [];
+  const add = (u: string) => {
+    if (!out.includes(u)) out.push(u);
+  };
+  try {
+    const u = new URL(raw);
+    add(u.toString());
+    const alt = new URL(u.toString());
+    alt.protocol = u.protocol === "https:" ? "http:" : "https:";
+    add(alt.toString());
+    const host = u.hostname;
+    const toggled = host.startsWith("www.") ? host.slice(4) : `www.${host}`;
+    // Only toggle www for registrable-looking hosts (not subdomains like
+    // dhaka.polytech.gov.bd, where www.dhaka... almost never exists).
+    if (host.split(".").length <= 3) {
+      const w = new URL(u.toString());
+      w.hostname = toggled;
+      add(w.toString());
+      const wAlt = new URL(w.toString());
+      wAlt.protocol = u.protocol === "https:" ? "http:" : "https:";
+      add(wAlt.toString());
+    }
+  } catch {
+    add(raw);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ robots.txt
+export type RobotsRules = { disallow: string[] };
+
+/** Parse robots.txt groups applying to our UA token or `*`. */
+export function parseRobots(txt: string): RobotsRules {
+  const disallow: string[] = [];
+  let applies = false;
+  let sawRuleInGroup = false;
+  for (const rawLine of txt.split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, "").trim();
+    if (!line) continue;
+    const idx = line.indexOf(":");
+    if (idx < 0) continue;
+    const field = line.slice(0, idx).trim().toLowerCase();
+    const value = line.slice(idx + 1).trim();
+    if (field === "user-agent") {
+      if (sawRuleInGroup) {
+        applies = false;
+        sawRuleInGroup = false;
+      }
+      const ua = value.toLowerCase();
+      if (ua === "*" || ua.includes("polisathi")) applies = true;
+    } else if (field === "disallow" || field === "allow") {
+      sawRuleInGroup = true;
+      if (applies && field === "disallow" && value) disallow.push(value);
+    }
+  }
+  return { disallow };
+}
+
+/** True when robots.txt does not disallow this path for us. */
+export function robotsAllows(rules: RobotsRules | null, url: string): boolean {
+  if (!rules || !rules.disallow.length) return true;
+  let path: string;
+  try {
+    const u = new URL(url);
+    path = u.pathname + u.search;
+  } catch {
+    return true;
+  }
+  for (const rule of rules.disallow) {
+    const pattern = rule.replace(/\*.*$/, "");
+    if (pattern && path.startsWith(pattern)) return false;
+    if (rule === "/") return false;
+  }
+  return true;
+}
+
+// ------------------------------------------------- feed / sitemap / wp-json
+const NOTICE_LIKE =
+  /নোটিশ|বিজ্ঞপ্তি|notice|circular|পরীক্ষা|exam|routine|রুটিন|ফলাফল|result|ভর্তি|admission|ফরম|form fill|রেজিস্ট্রেশন|registration|উপবৃত্তি|scholarship|stipend|অ্যাডমিট|admit|প্রবেশপত্র|ছুটি|holiday|announcement|ঘোষণা/i;
+
+export function isNoticeLikeTitle(title: string): boolean {
+  return NOTICE_LIKE.test(title);
+}
+
+function xmlTag(block: string, tag: string): string {
+  const m = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "i"));
+  if (!m) return "";
+  return cleanText(m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1"));
+}
+
+/** RSS 2.0 / Atom items -> notice-shaped rows (notice-like titles only). */
+export function extractFeedItems(xml: string, baseUrl: string): ParsedNotice[] {
+  const items: ParsedNotice[] = [];
+  const blocks = [
+    ...xml.matchAll(/<item[\s>][\s\S]*?<\/item>/gi),
+    ...xml.matchAll(/<entry[\s>][\s\S]*?<\/entry>/gi),
+  ].map((m) => m[0]);
+  for (const block of blocks) {
+    const title = xmlTag(block, "title");
+    let link = xmlTag(block, "link");
+    if (!link) {
+      const href = block.match(/<link[^>]+href=["']([^"']+)["']/i);
+      link = href ? decodeEntities(href[1]) : "";
+    }
+    if (title.length < 12 || !link || !isNoticeLikeTitle(title)) continue;
+    const url = absUrl(link, baseUrl);
+    if (!url) continue;
+    const dateText =
+      xmlTag(block, "pubDate") || xmlTag(block, "published") || xmlTag(block, "updated") || "";
+    const parsedDate = dateText ? new Date(dateText) : null;
+    const pdf = block.match(/href=["']([^"']+\.pdf(?:\?[^"']*)?)["']/i);
+    items.push({
+      title,
+      url,
+      pdf_url: pdf ? absUrl(decodeEntities(pdf[1]), baseUrl) : null,
+      published_at:
+        parsedDate && !Number.isNaN(parsedDate.getTime())
+          ? parsedDate.toISOString().slice(0, 10)
+          : null,
+    });
+    if (items.length >= 20) break;
+  }
+  return items;
+}
+
+/** Notice-looking URLs from a sitemap.xml (or sitemap index entries). */
+export function extractSitemapNoticeUrls(xml: string): string[] {
+  const urls: string[] = [];
+  for (const m of xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)) {
+    const url = decodeEntities(m[1].trim());
+    if (/notice|নোটিশ|circular|বিজ্ঞপ্তি|announcement/i.test(decodeURIComponent(url))) {
+      if (!urls.includes(url)) urls.push(url);
+    }
+    if (urls.length >= 10) break;
+  }
+  return urls;
+}
+
+/** WordPress REST posts search response -> notice rows. */
+export function extractWpJsonItems(jsonText: string, baseUrl: string): ParsedNotice[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(jsonText);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(data)) return [];
+  const items: ParsedNotice[] = [];
+  for (const post of data as Record<string, unknown>[]) {
+    const titleObj = post.title as { rendered?: string } | undefined;
+    const title = cleanText(titleObj?.rendered ?? "");
+    const link = typeof post.link === "string" ? post.link : "";
+    if (title.length < 12 || !link || !isNoticeLikeTitle(title)) continue;
+    const url = absUrl(link, baseUrl);
+    if (!url) continue;
+    const date = typeof post.date === "string" ? post.date.slice(0, 10) : null;
+    const content = (post.content as { rendered?: string } | undefined)?.rendered ?? "";
+    const pdf = content.match(/href=["']([^"']+\.pdf(?:\?[^"']*)?)["']/i);
+    items.push({
+      title,
+      url,
+      pdf_url: pdf ? absUrl(decodeEntities(pdf[1]), baseUrl) : null,
+      published_at: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
+    });
+    if (items.length >= 20) break;
+  }
+  return items;
 }
 
 const MONTHS: Record<string, number> = {
@@ -216,7 +391,12 @@ export function toNoticeRow(
     published_at: p.published_at,
     url: p.url,
     pdf_url: p.pdf_url,
-    dedupe_key: dedupeKey(source, p.pdf_url ?? p.url),
+    // Institute-scoped: the same BTEB PDF posted by several institutes is a
+    // notice for each of them, so it must not collide across institutes.
+    dedupe_key: dedupeKey(
+      source === "institute" && instituteId ? `institute:${instituteId}` : source,
+      p.pdf_url ?? p.url,
+    ),
   };
 }
 
@@ -282,7 +462,12 @@ export function extractNoticeItems(html: string, baseUrl: string): ParsedNotice[
     const a = chunk.match(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i);
     if (!a) continue;
     const href = a[1];
-    if (!/\.pdf(\?|#|$)/i.test(href) && !/notice|নোটিশ|circular|বিজ্ঞপ্তি/i.test(href)) continue;
+    if (
+      !/\.pdf(\?|#|$)/i.test(href) &&
+      !/notice|নোটিশ|circular|বিজ্ঞপ্তি|announcement/i.test(href) &&
+      !isNoticeLikeTitle(cleanText(a[2]))
+    )
+      continue;
     push(cleanText(a[2]), href, cleanText(chunk));
   }
   if (items.length) return items;
@@ -290,7 +475,7 @@ export function extractNoticeItems(html: string, baseUrl: string): ParsedNotice[
   for (const a of html.matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     const href = a[1];
     const text = cleanText(a[2]);
-    if (/\.pdf(\?|#|$)/i.test(href) || /notice|নোটিশ|circular|বিজ্ঞপ্তি/i.test(text)) {
+    if (/\.pdf(\?|#|$)/i.test(href) || isNoticeLikeTitle(text)) {
       push(text, href, text);
     }
   }

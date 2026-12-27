@@ -18,9 +18,12 @@ export async function GET(req: Request) {
   if (!authorized(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
-  const batch = Number(new URL(req.url).searchParams.get("batch") ?? 9);
+  // No ?batch= -> collector sizes the batch from the registry total so
+  // every approved institute is checked at least daily on the hourly cron.
+  const batchParam = new URL(req.url).searchParams.get("batch");
+  const batch = batchParam === null ? undefined : Number(batchParam);
   const result = await collectInstituteNotices(
-    Number.isFinite(batch) && batch > 0 ? batch : 9,
+    batch !== undefined && Number.isFinite(batch) && batch > 0 ? batch : undefined,
   );
   const status = await getCollectionStatus();
   return NextResponse.json({ ok: true, ...result, status });
