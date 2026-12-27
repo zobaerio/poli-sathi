@@ -162,6 +162,15 @@ export default function AdminPage() {
               {admin.display_name ?? admin.username} · {isMain ? "মেইন অ্যাডমিন" : "মডারেটর"} ({admin.username})
             </div>
           </div>
+          <button className="glass" onClick={async () => {
+            const pw = window.prompt("নতুন অ্যাডমিন পাসওয়ার্ড দাও (কমপক্ষে ৮ অক্ষর)। এরপর ইউজারনেম + এই পাসওয়ার্ড দিয়েও ঢুকতে পারবে।");
+            if (!pw) return;
+            try { await api("password/set", { method: "POST", body: JSON.stringify({ password: pw }) }); toast("পাসওয়ার্ড সেট হয়েছে"); }
+            catch (e) { toast(e instanceof Error ? e.message : "পাসওয়ার্ড সেট করা গেল না"); }
+          }}
+            style={{ color: "#fff", padding: "10px 16px", fontWeight: 700, cursor: "pointer", marginRight: 8 }}>
+            পাসওয়ার্ড সেট
+          </button>
           <button className="glass" onClick={logout}
             style={{ color: "#fff", padding: "10px 16px", fontWeight: 700, cursor: "pointer" }}>
             লগআউট
@@ -1086,6 +1095,9 @@ const ACTION_LABELS: Record<string, string> = {
   login: "লগইন",
   login_failed: "ভুল পাসওয়ার্ডে লগইন চেষ্টা",
   logout: "লগআউট",
+  login_owner_google: "Google দিয়ে মেইন অ্যাডমিন লগইন",
+  setup_main_admin_google: "Google দিয়ে মেইন অ্যাডমিন তৈরি",
+  password_set: "পাসওয়ার্ড সেট",
   invite_create: "ইনভাইট কোড তৈরি",
   invite_accepted: "ইনভাইট গ্রহণ (নতুন মডারেটর)",
   moderator_delete: "মডারেটর মুছে ফেলা",

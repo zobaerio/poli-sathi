@@ -304,6 +304,18 @@ async function dispatch(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
   const log = (action: string, details: Record<string, unknown> = {}) =>
     logActivity(db, admin.id, action, details);
 
+  if (route === "password/set" && method === "POST") {
+    // Own-account password (e.g. owner after Google sign-in, so the
+    // hidden-bar username/password login also works afterwards).
+    const b = await body(req);
+    const password = typeof b.password === "string" ? b.password : "";
+    if (password.length < 8) return jsonError("পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।");
+    const { error } = await db.from("admin_accounts")
+      .update({ password_hash: hashPassword(password) }).eq("id", admin.id);
+    if (error) return jsonError("পাসওয়ার্ড সেট করা গেল না।", 500);
+    await log("password_set", { username: admin.username });
+    return NextResponse.json({ ok: true });
+  }
   if (route === "me" && method === "GET")
     return NextResponse.json({ admin: toPublicAdmin(admin) });
   if (route === "dashboard" && method === "GET") return dashboard(db, admin);
